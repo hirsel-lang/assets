@@ -12,7 +12,7 @@ fn conformance_ranges_and_if_range(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
     list.fill(mut big_css, 256, b'a')
     result.unwrap(std.file.write(d, "app.css", big_css))
     let mut big_gz: Bytes = list.new()
-    std.flate.encode(mut big_gz, Gzip, big_css, 6)
+    std.flate.encode(mut big_gz, Gzip, big_css, option.unwrap(std.flate.checked_level(6)))
     result.unwrap(std.file.write(d, "app.css.gz", big_gz))
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 65536)
     let a = running.address

@@ -193,7 +193,7 @@ fn dir_ranges(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     list.fill(mut text, 512, b'x')
     result.unwrap(std.file.write(d, "style.css", text))
     let mut compressed: Bytes = list.new()
-    std.flate.encode(mut compressed, Gzip, text, 6)
+    std.flate.encode(mut compressed, Gzip, text, option.unwrap(std.flate.checked_level(6)))
     result.unwrap(std.file.write(d, "style.css.gz", compressed))
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 262144)
     let a = running.address
