@@ -1,11 +1,28 @@
 pkg_v1.Package(
     name: "hirsel.ai/assets",
-    version: "1.1.1",
+    version: "1.2.0",
     min_hirsel: "0.5.0",
     description: Some("Static HTTP assets, SPA fallback, and live sites on an HTTP or WebSocket listener."),
     charge: ChargeV1,
     sources: [("assets.hirsel", "assets"), ("site.hirsel", "assets")],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        (
+            "mime",
+            Published(
+                package: "hirsel.ai/mime",
+                major: 1,
+                root: "sha256:297c21de8ed72fbf583954f7b38bc885fbda8e91820d2361821def4a81b55d80",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/mime",
+                    rev: "9e8e2aa42054aed7f24e193f071c800ddf5e5ef5",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
     tests: Some(Tests(
         sources: [("laws.hirsel", "laws"), ("conformance_laws.hirsel", "laws"), ("site_laws.hirsel", "laws")],
         root_limit: Some(134217728),

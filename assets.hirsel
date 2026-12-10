@@ -44,32 +44,22 @@ fn file_type(name: String) -> (String, bool) {
     }
     let mut ext = string.from(extension)
     string.make_ascii_lower(mut ext)
-    match ext {
-        "html" => ("text/html", true),
-        "htm" => ("text/html", true),
-        "css" => ("text/css", true),
-        "js" => ("text/javascript", true),
-        "mjs" => ("text/javascript", true),
-        "json" => ("application/json", true),
-        "map" => ("application/json", true),
-        "wasm" => ("application/wasm", true),
-        "svg" => ("image/svg+xml", true),
-        "txt" => ("text/plain", true),
-        "png" => ("image/png", false),
-        "jpg" => ("image/jpeg", false),
-        "jpeg" => ("image/jpeg", false),
-        "gif" => ("image/gif", false),
-        "webp" => ("image/webp", false),
-        "avif" => ("image/avif", false),
-        "ico" => ("image/x-icon", false),
-        "woff" => ("font/woff", false),
-        "woff2" => ("font/woff2", false),
-        "mp3" => ("audio/mpeg", false),
-        "ogg" => ("audio/ogg", false),
-        "wav" => ("audio/wav", false),
-        "mp4" => ("video/mp4", false),
-        "webm" => ("video/webm", false),
-        _ => ("application/octet-stream", false),
+    let Some(take media) = mime.for_extension(ext) else {
+        return ("application/octet-stream", false)
+    }
+    match media {
+        "text/markdown"
+            | "application/xml"
+            | "application/x-sh"
+            | "application/manifest+json" => ("application/octet-stream", false),
+        "text/html"
+            | "text/css"
+            | "text/javascript"
+            | "application/json"
+            | "application/wasm"
+            | "image/svg+xml"
+            | "text/plain" => (take media, true),
+        _ => (take media, false),
     }
 }
 
@@ -79,9 +69,13 @@ pub type BuildError = AssetRead(std.dir.WalkError) | AssetSymlink(String) | UrlC
 fn entity_tag(digest: Inline[u8, 32]) -> String {
     let mut tag: Bytes = list.with_capacity(66)
     list.push(mut tag, b'"')
-    std.hex.append_from(mut tag, 32, scoped fn(i: u64) -> u8 {
-        digest[i]
-    })
+    std.hex.append_from(
+        mut tag,
+        32,
+        scoped fn(i: u64) -> u8 {
+            digest[i]
+        },
+    )
     list.push(mut tag, b'"')
     result.unwrap(string.from_utf8(take tag))
 }
@@ -110,8 +104,12 @@ const REQUEST_BLOCK: u64 = 1024
 
 /// Hashes one version of a file. The file is read again until its size and
 /// modification time are the same before and after the bytes that were hashed.
-fn disk_representation(root: Dir, name: String, coding: Coding, block_bytes: u64) -> Result[
-    Representation, IoError] waits {
+fn disk_representation(
+    root: Dir,
+    name: String,
+    coding: Coding,
+    block_bytes: u64,
+) -> Result[Representation, IoError] waits {
     loop {
         let mut source = std.file.open(root, name, Read)?
         let before = std.file.stat(mut source)?
@@ -130,9 +128,12 @@ fn disk_representation(root: Dir, name: String, coding: Coding, block_bytes: u64
         let after = std.file.stat(mut source)?
         std.file.close(take source)?
         if size == before.size && size == after.size && before.modified_ns == after.modified_ns {
-            return Ok(Representation(coding,
-                source: Disk(root, string.from(name), after.modified_ns), size,
-                etag: entity_tag(sha256.finish(digest))))
+            return Ok(Representation(
+                coding,
+                source: Disk(root, string.from(name), after.modified_ns),
+                size,
+                etag: entity_tag(sha256.finish(digest)),
+            ))
         }
     }
 }
@@ -172,15 +173,19 @@ fn is_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
     }
 }
 
-fn add_sidecar(root: Dir, name: String, suffix: String, coding: Coding, mut formats: List[
-    Representation]) -> Result[(), BuildError] waits {
+fn add_sidecar(
+    root: Dir,
+    name: String,
+    suffix: String,
+    coding: Coding,
+    mut formats: List[Representation],
+) -> Result[(), BuildError] waits {
     let mut sidecar = string.from(name)
     string.push(mut sidecar, suffix)
     match std.dir.stat(root, sidecar) {
         Ok(Stat(kind: File, ..)) => {
-            let encoded = disk_representation(root, sidecar, coding,
-                STARTUP_BLOCK) ?=> |e| AssetRead(
-                std.dir.WalkError(path: string.from(sidecar), error: Io(e)))
+            let encoded = disk_representation(root, sidecar, coding, STARTUP_BLOCK)
+                ?=> |e| AssetRead(std.dir.WalkError(path: string.from(sidecar), error: Io(e)))
             list.push(mut formats, take encoded)
         },
         Error(NotFound) => {},
@@ -191,8 +196,12 @@ fn add_sidecar(root: Dir, name: String, suffix: String, coding: Coding, mut form
     Ok(())
 }
 
-fn insert_path(mut paths: Map[List[String], (u64, bool)], take parts: List[String], entry: u64,
-    immutable: bool) -> Result[(), BuildError] {
+fn insert_path(
+    mut paths: Map[List[String], (u64, bool)],
+    take parts: List[String],
+    entry: u64,
+    immutable: bool,
+) -> Result[(), BuildError] {
     if map.contains(paths, parts) {
         let mut url = string.new()
         string.join(mut url, parts, "/")
@@ -223,13 +232,13 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
             File => {},
             _ => continue,
         }
-        let sidecar_file = is_sidecar(root, name) ?=> |e| AssetRead(
-            std.dir.WalkError(path: string.from(name), error: Io(e)))
+        let sidecar_file = is_sidecar(root, name)
+            ?=> |e| AssetRead(std.dir.WalkError(path: string.from(name), error: Io(e)))
         if sidecar_file {
             continue
         }
-        let identity = disk_representation(root, name, Identity, STARTUP_BLOCK) ?=> |e| AssetRead(
-            std.dir.WalkError(path: string.from(name), error: Io(e)))
+        let identity = disk_representation(root, name, Identity, STARTUP_BLOCK)
+            ?=> |e| AssetRead(std.dir.WalkError(path: string.from(name), error: Io(e)))
         let alias = fingerprint(name, identity.etag)
         let mut parts: List[String] = list.new()
         let mut at = 0u64
@@ -252,13 +261,23 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
             add_sidecar(root, name, ".br", Brotli, mut formats)?
         }
         list.push(mut formats, take identity)
-        list.push(mut entries, Entry(path: take parts, fingerprint: take alias,
-            media_type: take media_type, formats: take formats))
+        list.push(
+            mut entries,
+            Entry(
+                path: take parts,
+                fingerprint: take alias,
+                media_type: take media_type,
+                formats: take formats,
+            ),
+        )
     }
     let index_html = root_index(paths, "index.html")
     let spa_html = root_index(paths, "200.html")
-    Ok(Manifest(mount: take mount, entries: take entries,
-        disk: Some(DiskIndex(paths: take paths, index_html, spa_html))))
+    Ok(Manifest(
+        mount: take mount,
+        entries: take entries,
+        disk: Some(DiskIndex(paths: take paths, index_html, spa_html)),
+    ))
 }
 
 fn name_kind(item: Entry, requested: List[String]) -> u8 noalloc {
@@ -377,21 +396,30 @@ fn unchanged(req: std.http.Request, etag: String) -> bool {
     false
 }
 
-fn field(mut reply: std.http.Response, name: String, value: String) -> Result[(),
-    std.http.HandlerError] {
-    std.http.header(mut reply, std.http.copy_bytes(string.as_bytes(name)),
-        std.http.copy_bytes(string.as_bytes(value)))
+fn field(
+    mut reply: std.http.Response,
+    name: String,
+    value: String,
+) -> Result[(), std.http.HandlerError] {
+    std.http.header(
+        mut reply,
+        std.http.copy_bytes(string.as_bytes(name)),
+        std.http.copy_bytes(string.as_bytes(value)),
+    )
 }
 
-fn media_fields(mut reply: std.http.Response, content_type: String) -> Result[(),
-    std.http.HandlerError] {
+fn media_fields(
+    mut reply: std.http.Response,
+    content_type: String,
+) -> Result[(), std.http.HandlerError] {
     field(mut reply, "Content-Type", content_type)?
     field(mut reply, "X-Content-Type-Options", "nosniff")
 }
 
 fn range_request(req: std.http.Request, selected: Representation) -> Option[std.http_range.Want] {
-    if std.http.method(req) != b"GET" || std.http.field_at(req, b"range", 1) != None ||
-        std.http.field_at(req, b"if-range", 1) != None {
+    if std.http.method(req) != b"GET"
+        || std.http.field_at(req, b"range", 1) != None
+        || std.http.field_at(req, b"if-range", 1) != None {
         return None
     }
     if let Some(condition) = std.http.field(req, b"if-range") {
@@ -409,17 +437,40 @@ fn range_request(req: std.http.Request, selected: Representation) -> Option[std.
     }
 }
 
-fn disk_payload(status: u16, root: Dir, take name: String, size: u64, modified_ns: i64, first: u64,
-    end: u64) -> Result[std.http.Response, std.http.HandlerError] {
-    std.http.response_file(status, std.http_writer.FileSpan(root, path: take name, size,
-        modified_ns, offset: first, length: end - first))
+fn disk_payload(
+    status: u16,
+    root: Dir,
+    take name: String,
+    size: u64,
+    modified_ns: i64,
+    first: u64,
+    end: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
+    std.http.response_file(
+        status,
+        std.http_writer.FileSpan(
+            root,
+            path: take name,
+            size,
+            modified_ns,
+            offset: first,
+            length: end - first,
+        ),
+    )
 }
 
-fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn payload(
+    selected: Representation,
+    status: u16,
+    first: u64,
+    end: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match selected.source {
-        Disk(root, name, modified_ns) => disk_payload(status, root, string.from(name),
-            selected.size, modified_ns, first, end),
+        Disk(
+            root,
+            name,
+            modified_ns,
+        ) => disk_payload(status, root, string.from(name), selected.size, modified_ns, first, end),
         Embedded(stored) => {
             let body = option.unwrap(std.stream.slice(shared.share(stored), first, end - first))
             std.http.response_slice(status, take body, false)
@@ -427,8 +478,11 @@ fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Resul
     }
 }
 
-fn file_reply(req: std.http.Request, item: Entry, immutable: bool) -> Result[std.http.Response,
-    std.http.HandlerError] waits {
+fn file_reply(
+    req: std.http.Request,
+    item: Entry,
+    immutable: bool,
+) -> Result[std.http.Response, std.http.HandlerError] waits {
     let Some(indexed) = choose(item, qualities(req)) else {
         let mut unavailable = std.http.response(406, list.new(), false)?
         field(mut unavailable, "Vary", "Accept-Encoding")?
@@ -444,23 +498,33 @@ fn file_reply(req: std.http.Request, item: Entry, immutable: bool) -> Result[std
     }
 }
 
-fn version_reply(req: std.http.Request, item: Entry, selected: Representation, immutable: bool) ->
-    Result[std.http.Response, std.http.HandlerError] {
+fn version_reply(
+    req: std.http.Request,
+    item: Entry,
+    selected: Representation,
+    immutable: bool,
+) -> Result[std.http.Response, std.http.HandlerError] {
     let mut reply = if unchanged(req, selected.etag) {
         std.http.response(304, list.new(), false)?
     } else if let Some(want) = range_request(req, selected) {
         let size = selected.size
         let Some((first, end)) = std.http_range.range_span(want, size) else {
             let mut unsatisfied = std.http.response(416, b"", false)?
-            std.http.header(mut unsatisfied, b"Content-Range",
-                std.http_range.content_range(size, None))?
+            std.http.header(
+                mut unsatisfied,
+                b"Content-Range",
+                std.http_range.content_range(size, None),
+            )?
             field(mut unsatisfied, "Accept-Ranges", "bytes")?
             field(mut unsatisfied, "Vary", "Accept-Encoding")?
             return Ok(take unsatisfied)
         }
         let mut partial = payload(selected, 206, first, end)?
-        std.http.header(mut partial, b"Content-Range", std.http_range.content_range(size, Some((
-            first, end))))?
+        std.http.header(
+            mut partial,
+            b"Content-Range",
+            std.http_range.content_range(size, Some((first, end))),
+        )?
         take partial
     } else {
         payload(selected, 200, 0, selected.size)?
@@ -469,11 +533,15 @@ fn version_reply(req: std.http.Request, item: Entry, selected: Representation, i
     field(mut reply, "ETag", selected.etag)?
     media_fields(mut reply, item.media_type)?
     field(mut reply, "Vary", "Accept-Encoding")?
-    field(mut reply, "Cache-Control", if immutable {
-        "public, max-age=31536000, immutable"
-    } else {
-        "no-cache"
-    })?
+    field(
+        mut reply,
+        "Cache-Control",
+        if immutable {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        },
+    )?
     match selected.coding {
         Identity => {},
         Gzip => field(mut reply, "Content-Encoding", "gzip")?,
@@ -554,8 +622,10 @@ fn spa_fallback(files: Manifest, relative: List[String]) -> Option[View[Entry]] 
 /// index.html, and an extensionless route prefers 200.html. Each can fall back
 /// to the other shell. Shells use no-cache and ordinary asset validators and ranges.
 /// Use std.http.response_status to distinguish a miss when composing handlers.
-pub fn respond(req: std.http.Request, files: Manifest) -> Result[std.http.Response,
-    std.http.HandlerError] waits {
+pub fn respond(
+    req: std.http.Request,
+    files: Manifest,
+) -> Result[std.http.Response, std.http.HandlerError] waits {
     let path = std.http.segments(req)
     let prefix_len = list.len(files.mount)
     let end = list.len(path)

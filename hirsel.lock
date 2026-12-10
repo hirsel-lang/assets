@@ -3,8 +3,16 @@ pkg_v1.Lock(
     packages: [
         ("hirsel.ai/assets@1", LockRow(
             kind: Member(
-                version: "1.1.1",
+                version: "1.2.0",
                 dir: ".",
+            ),
+            edges: ["hirsel.ai/mime@1", "std@1"],
+        )),
+        ("hirsel.ai/mime@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:297c21de8ed72fbf583954f7b38bc885fbda8e91820d2361821def4a81b55d80",
+                source: Git(url: "https://github.com/hirsel-lang/mime", rev: "9e8e2aa42054aed7f24e193f071c800ddf5e5ef5"),
             ),
             edges: ["std@1"],
         )),
