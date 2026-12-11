@@ -1,3 +1,5 @@
+//! Static HTTP asset serving with content-encoding negotiation, SPA fallback, and live site hosting.
+
 pub type Coding: key + send = Identity | Gzip | Brotli
 
 /// A file is named with its modification time when it was hashed.

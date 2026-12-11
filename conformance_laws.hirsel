@@ -22,8 +22,9 @@ fn conformance_ranges_and_if_range(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
         fail("missing ETag on initial GET")
     }
     let etag = result.unwrap(string.from_utf8(std.http.copy_bytes(etag_bytes)))
-    if status(init) != 200 || body(init) != b"0123456789" || !field_is(init, "Content-Type",
-        "text/plain") {
+    if status(init) != 200
+        || body(init) != b"0123456789"
+        || !field_is(init, "Content-Type", "text/plain") {
         fail("initial GET of alpha.txt failed")
     }
     // 1. In-bounds single ranges (first, middle, last, open-ended, suffix, clamped out-of-bounds).
@@ -34,13 +35,26 @@ fn conformance_ranges_and_if_range(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
     let r5 = exchange(n, c, a, "GET", "/alpha.txt", "Range: bytes=-4\r\n")
     let r6 = exchange(n, c, a, "GET", "/alpha.txt", "Range: bytes=-9999\r\n")
     let r7 = exchange(n, c, a, "GET", "/alpha.txt", "Range: BYTES=2-4\r\n")
-    if status(r1) != 206 || body(r1) != b"0" || !field_is(r1, "Content-Range", "bytes 0-0/10") ||
-        status(r2) != 206 || body(r2) != b"9" || !field_is(r2, "Content-Range", "bytes 9-9/10") ||
-        status(r3) != 206 || body(r3) != b"0123456789" || !field_is(r3, "Content-Range",
-        "bytes 0-9/10") || status(r4) != 206 || body(r4) != b"6789" || !field_is(r4,
-        "Content-Range", "bytes 6-9/10") || status(r5) != 206 || body(r5) != b"6789" || !field_is(
-        r5, "Content-Range", "bytes 6-9/10") || status(r6) != 206 || body(r6) != b"0123456789" ||
-        !field_is(r6, "Content-Range", "bytes 0-9/10") || status(r7) != 206 || body(r7) != b"234" {
+    if status(r1) != 206
+        || body(r1) != b"0"
+        || !field_is(r1, "Content-Range", "bytes 0-0/10")
+        || status(r2) != 206
+        || body(r2) != b"9"
+        || !field_is(r2, "Content-Range", "bytes 9-9/10")
+        || status(r3) != 206
+        || body(r3) != b"0123456789"
+        || !field_is(r3, "Content-Range", "bytes 0-9/10")
+        || status(r4) != 206
+        || body(r4) != b"6789"
+        || !field_is(r4, "Content-Range", "bytes 6-9/10")
+        || status(r5) != 206
+        || body(r5) != b"6789"
+        || !field_is(r5, "Content-Range", "bytes 6-9/10")
+        || status(r6) != 206
+        || body(r6) != b"0123456789"
+        || !field_is(r6, "Content-Range", "bytes 0-9/10")
+        || status(r7) != 206
+        || body(r7) != b"234" {
         fail("valid single byte range disagreed with RFC 9110 §14")
     }
     // 2. Unsatisfiable ranges -> 416 with Content-Range: bytes */len and no Content-Type/Encoding
@@ -51,18 +65,33 @@ fn conformance_ranges_and_if_range(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
     let u2 = exchange(n, c, a, "GET", "/alpha.txt", "Range: bytes=10-12\r\n")
     let u3 = exchange(n, c, a, "GET", "/alpha.txt", "Range: bytes=-0\r\n")
     let u4 = exchange(n, c, a, "GET", "/empty.txt", "Range: bytes=0-\r\n")
-    let u5 = exchange(n, c, a, "GET", "/app.css",
-        "Accept-Encoding: gzip\r\nRange: bytes=999999-\r\n")
-    if status(u1) != 416 || !field_is(u1, "Content-Range", "bytes */10") || status(u2) != 416 ||
-        status(u3) != 416 || !field_is(u3, "Content-Range", "bytes */10") || status(u4) != 416 ||
-        !field_is(u4, "Content-Range", "bytes */0") || status(u5) != 416 || !field_is(u5,
-        "Content-Type", "") || !field_is(u5, "Content-Encoding", "") {
+    let u5 = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/app.css",
+        "Accept-Encoding: gzip\r\nRange: bytes=999999-\r\n",
+    )
+    if status(u1) != 416
+        || !field_is(u1, "Content-Range", "bytes */10")
+        || status(u2) != 416
+        || status(u3) != 416
+        || !field_is(u3, "Content-Range", "bytes */10")
+        || status(u4) != 416
+        || !field_is(u4, "Content-Range", "bytes */0")
+        || status(u5) != 416
+        || !field_is(u5, "Content-Type", "")
+        || !field_is(u5, "Content-Encoding", "") {
         fail("unsatisfiable range did not return clean 416 without representation headers")
     }
     // 3. Invalid / multi-range / unsupported-unit / HEAD ranges are ignored per RFC 9110 §14.2 -> 200.
     // Includes Go TestServeFileRejectsInvalidSuffixLengths malformed forms (`--6`, `-6-`, `bytes=`)
     // and tower-http multipart/bad-format/HEAD cases.
-    let ignored_ranges: Inline[String, 10] = [
+    let ignored_ranges: Inline[
+        String,
+        10,
+    ] = [
         "Range: bad_format\r\n",
         "Range: items=0-2\r\n",
         "Range: bytes=\r\n",
@@ -76,14 +105,17 @@ fn conformance_ranges_and_if_range(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
     ]
     for hdr in ignored_ranges {
         let resp = exchange(n, c, a, "GET", "/alpha.txt", hdr)
-        if status(resp) != 200 || body(resp) != b"0123456789" || !field_is(resp, "Content-Range",
-            "") {
+        if status(resp) != 200
+            || body(resp) != b"0123456789"
+            || !field_is(resp, "Content-Range", "") {
             fail("invalid or multi-range header was not ignored with full 200")
         }
     }
     let head_range = exchange(n, c, a, "HEAD", "/alpha.txt", "Range: bytes=0-2\r\n")
-    if status(head_range) != 200 || !field_is(head_range, "Content-Length", "10") || list.len(
-        body(head_range)) != 0 || !field_is(head_range, "Content-Range", "") {
+    if status(head_range) != 200
+        || !field_is(head_range, "Content-Length", "10")
+        || list.len(body(head_range)) != 0
+        || !field_is(head_range, "Content-Range", "") {
         fail("HEAD with Range must return 200 with full length and empty body")
     }
     // 4. If-Range strong comparison (tower-http if_range_*).
@@ -100,26 +132,43 @@ fn conformance_ranges_and_if_range(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
     string.push(mut if_dup, "\r\n")
     let ir_ok = exchange(n, c, a, "GET", "/alpha.txt", if_exact)
     let ir_weak = exchange(n, c, a, "GET", "/alpha.txt", if_weak)
-    let ir_date = exchange(n, c, a, "GET", "/alpha.txt",
-        "Range: bytes=0-3\r\nIf-Range: Thu, 01 Jan 1970 00:00:00 GMT\r\n")
+    let ir_date = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/alpha.txt",
+        "Range: bytes=0-3\r\nIf-Range: Thu, 01 Jan 1970 00:00:00 GMT\r\n",
+    )
     let ir_dup = exchange(n, c, a, "GET", "/alpha.txt", if_dup)
     finish(take running)
-    if status(ir_ok) != 206 || body(ir_ok) != b"0123" || status(ir_weak) != 200 || body(ir_weak) !=
-        b"0123456789" || status(ir_date) != 200 || body(ir_date) != b"0123456789" || status(
-        ir_dup) != 200 || body(ir_dup) != b"0123456789" {
+    if status(ir_ok) != 206
+        || body(ir_ok) != b"0123"
+        || status(ir_weak) != 200
+        || body(ir_weak) != b"0123456789"
+        || status(ir_date) != 200
+        || body(ir_date) != b"0123456789"
+        || status(ir_dup) != 200
+        || body(ir_dup) != b"0123456789" {
         fail("If-Range strong-comparison semantics disagreed with RFC 9110 §13.1.5")
     }
     Ok(())
 }
 
 @test
-fn conformance_conditional_etag_and_negotiation(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn conformance_conditional_etag_and_negotiation(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     // Embedded manifest with Identity, Gzip, and Brotli representations.
     let id_rep = assets.representation(Identity, b"hello", string.from(IDENTITY_TAG))
     let gz_rep = assets.representation(Gzip, gzip_hello(), string.from(GZIP_TAG))
-    let br_rep = assets.representation(Brotli, b"\x0b\x02\x80hello\x03",
-        string.from("\"brotli-tag\""))
+    let br_rep = assets.representation(
+        Brotli,
+        b"\x0b\x02\x80hello\x03",
+        string.from("\"brotli-tag\""),
+    )
     let mut formats: List[assets.Representation] = list.with_capacity(3)
     list.push(mut formats, take id_rep)
     list.push(mut formats, take gz_rep)
@@ -127,9 +176,15 @@ fn conformance_conditional_etag_and_negotiation(n: Net, c: Clock, tasks: Tasks) 
     let mut path: List[String] = list.with_capacity(1)
     list.push(mut path, "doc.txt")
     let mut entries: List[assets.Entry] = list.with_capacity(1)
-    list.push(mut entries, assets.Entry(path: take path,
-        fingerprint: string.from("doc-2cf24dba.txt"), media_type: string.from("text/plain"),
-        formats: take formats))
+    list.push(
+        mut entries,
+        assets.Entry(
+            path: take path,
+            fingerprint: string.from("doc-2cf24dba.txt"),
+            media_type: string.from("text/plain"),
+            formats: take formats,
+        ),
+    )
     let running = start(n, c, tasks, assets.manifest(take entries), 65536)
     let a = running.address
     // 1. If-None-Match wildcard, list, weak W/, lowercase w/ (Go TestScanETag), malformed, multi-header.
@@ -157,9 +212,15 @@ fn conformance_conditional_etag_and_negotiation(n: Net, c: Clock, tasks: Tasks) 
     string.push(mut inm_range, IDENTITY_TAG)
     string.push(mut inm_range, "\r\nRange: bytes=0-1\r\n")
     let inm_wins = exchange(n, c, a, "GET", "/doc.txt", inm_range)
-    if status(star) != 304 || status(star_ows) != 304 || status(list_hit) != 304 || status(
-        weak_hit) != 304 || status(lower_w_miss) != 200 || status(unclosed_miss) != 200 || status(
-        two_hdrs_hit) != 304 || status(inm_wins) != 304 || list.len(body(inm_wins)) != 0 {
+    if status(star) != 304
+        || status(star_ows) != 304
+        || status(list_hit) != 304
+        || status(weak_hit) != 304
+        || status(lower_w_miss) != 200
+        || status(unclosed_miss) != 200
+        || status(two_hdrs_hit) != 304
+        || status(inm_wins) != 304
+        || list.len(body(inm_wins)) != 0 {
         fail("If-None-Match conditional evaluation disagreed with RFC 9110 / Go / tower-http")
     }
     // 2. Accept-Encoding negotiation: br preferred over gzip on equal q, explicit q weights win
@@ -167,30 +228,59 @@ fn conformance_conditional_etag_and_negotiation(n: Net, c: Clock, tasks: Tasks) 
     // returns 406 Not Acceptable with Vary: Accept-Encoding.
     let pref_br = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: gzip, br\r\n")
     let pref_gz = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: gzip;q=0.9, br;q=0.5\r\n")
-    let pref_gz_wild = exchange(n, c, a, "GET", "/doc.txt",
-        "Accept-Encoding: gzip;q=0.5, *;q=0.2\r\n")
-    let pref_id = exchange(n, c, a, "GET", "/doc.txt",
-        "Accept-Encoding: gzip;q=0.4, br;q=0.4, identity;q=0.8\r\n")
-    let pref_id_override = exchange(n, c, a, "GET", "/doc.txt",
-        "Accept-Encoding: *;q=0, identity;q=0.5\r\n")
+    let pref_gz_wild = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/doc.txt",
+        "Accept-Encoding: gzip;q=0.5, *;q=0.2\r\n",
+    )
+    let pref_id = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/doc.txt",
+        "Accept-Encoding: gzip;q=0.4, br;q=0.4, identity;q=0.8\r\n",
+    )
+    let pref_id_override = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/doc.txt",
+        "Accept-Encoding: *;q=0, identity;q=0.5\r\n",
+    )
     let not_acc = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: *;q=0\r\n")
     let not_acc_id = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: identity;q=0\r\n")
     finish(take running)
-    if status(pref_br) != 200 || !field_is(pref_br, "Content-Encoding", "br") || status(pref_gz) !=
-        200 || !field_is(pref_gz, "Content-Encoding", "gzip") || status(pref_gz_wild) != 200 ||
-        !field_is(pref_gz_wild, "Content-Encoding", "gzip") || status(pref_id) != 200 || !field_is(
-        pref_id, "Content-Encoding", "") || status(pref_id_override) != 200 || !field_is(
-        pref_id_override, "Content-Encoding", "") || status(not_acc) != 406 || !field_is(not_acc,
-        "Vary", "Accept-Encoding") || status(not_acc_id) != 406 || !field_is(not_acc_id, "Vary",
-        "Accept-Encoding") {
+    if status(pref_br) != 200
+        || !field_is(pref_br, "Content-Encoding", "br")
+        || status(pref_gz) != 200
+        || !field_is(pref_gz, "Content-Encoding", "gzip")
+        || status(pref_gz_wild) != 200
+        || !field_is(pref_gz_wild, "Content-Encoding", "gzip")
+        || status(pref_id) != 200
+        || !field_is(pref_id, "Content-Encoding", "")
+        || status(pref_id_override) != 200
+        || !field_is(pref_id_override, "Content-Encoding", "")
+        || status(not_acc) != 406
+        || !field_is(not_acc, "Vary", "Accept-Encoding")
+        || status(not_acc_id) != 406
+        || !field_is(not_acc_id, "Vary", "Accept-Encoding") {
         fail("Accept-Encoding negotiation or 406 refusal disagreed with RFC 9110 §12.5.3")
     }
     Ok(())
 }
 
 @test
-fn conformance_path_traversal_canonicalization_and_symlinks(d: Dir, n: Net, c: Clock,
-    tasks: Tasks) -> Result[(), ()] waits {
+fn conformance_path_traversal_canonicalization_and_symlinks(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     // Layout: secret file sits beside the public subdir; assets root is `public`.
     result.unwrap(std.file.write(d, "secret.txt", b"TOP-SECRET"))
     result.unwrap(std.dir.create_dir(d, "public"))
@@ -208,14 +298,22 @@ fn conformance_path_traversal_canonicalization_and_symlinks(d: Dir, n: Net, c: C
     let utf8 = exchange(n, c, a, "GET", "/caf%C3%A9.txt", "")
     let upper = exchange(n, c, a, "GET", "/UPPER.JS", "")
     let noext = exchange(n, c, a, "GET", "/noext", "")
-    if status(spaced) != 200 || body(spaced) != b"spaced" || status(utf8) != 200 || body(utf8) !=
-        b"utf8-ok" || status(upper) != 200 || !field_is(upper, "Content-Type", "text/javascript") ||
-        status(noext) != 200 || !field_is(noext, "Content-Type", "application/octet-stream") {
+    if status(spaced) != 200
+        || body(spaced) != b"spaced"
+        || status(utf8) != 200
+        || body(utf8) != b"utf8-ok"
+        || status(upper) != 200
+        || !field_is(upper, "Content-Type", "text/javascript")
+        || status(noext) != 200
+        || !field_is(noext, "Content-Type", "application/octet-stream") {
         fail("valid encoded path or media-type lookup failed")
     }
     // 2. Traversal, dot segments, null byte, Windows drive/backslash, trailing slash on file,
     // and bare directory paths must NEVER succeed or leak secret.txt.
-    let unsafe_targets: Inline[String, 15] = [
+    let unsafe_targets: Inline[
+        String,
+        15,
+    ] = [
         "/../secret.txt",
         "/sub/../../secret.txt",
         "/%2e%2e/secret.txt",

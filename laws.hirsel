@@ -9,8 +9,12 @@ fn holds(ok: bool, take why: String) -> Result[(), ()] {
     Ok(())
 }
 
-fn asset_reply(req: std.http.Request, scratch: Region, mut out: std.http.Responder,
-    state: assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn asset_reply(
+    req: std.http.Request,
+    scratch: Region,
+    mut out: std.http.Responder,
+    state: assets.Manifest,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let mut reply = assets.respond(req, state)?
     if std.http.response_status(reply) == 404 {
         std.http.header(mut reply, b"X-Asset-Miss", b"1")?
@@ -29,8 +33,14 @@ type Server: send {
 
 fn serve(take job: Server) waits {
     let (errors, _) = provide.stderr(bytes 0, None)
-    let Server(listener: take listener, c, tasks, files: take files, stop: take stop,
-        handler_bytes) = take job
+    let Server(
+        listener: take listener,
+        c,
+        tasks,
+        files: take files,
+        stop: take stop,
+        handler_bytes,
+    ) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let mut routes: std.router.Builder[assets.Manifest] = std.router.builder()
@@ -41,8 +51,17 @@ fn serve(take job: Server) waits {
     cfg.conns_max = 4
     cfg.ip_sockets_max = 4
     cfg.handler_bytes = handler_bytes
-    result.unwrap(std.http.serve_with_stop(Listeners(take listeners, None), c, tasks, errors,
-        take cfg, result.unwrap(std.router.build(take routes)), take files, take stop))
+    result
+        .unwrap(std.http.serve_with_stop(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        errors,
+        take cfg,
+        result.unwrap(std.router.build(take routes)),
+        take files,
+        take stop,
+    ))
 }
 
 type Running {
@@ -51,12 +70,28 @@ type Running {
     stop: Sender[u64],
 }
 
-fn start(n: Net, c: Clock, tasks: Tasks, take files: assets.Manifest, handler_bytes: u64) ->
-    Running waits {
+fn start(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take files: assets.Manifest,
+    handler_bytes: u64,
+) -> Running waits {
     let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (stop, stopped): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server = task.spawn(tasks, bytes 4194304, Server(listener: take listener, c, tasks,
-        files: take files, stop: take stopped, handler_bytes), serve)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        Server(
+            listener: take listener,
+            c,
+            tasks,
+            files: take files,
+            stop: take stopped,
+            handler_bytes,
+        ),
+        serve,
+    )
     Running(address, server: take server, stop: take stop)
 }
 
@@ -78,13 +113,27 @@ type Edit {
     data: Bytes,
 }
 
-fn exchange(n: Net, c: Clock, address: Addr, method: String, target: String, fields: String) ->
-    Reply waits {
+fn exchange(
+    n: Net,
+    c: Clock,
+    address: Addr,
+    method: String,
+    target: String,
+    fields: String,
+) -> Reply waits {
     exchange_with(n, c, address, method, target, fields, 2162688, None)
 }
 
-fn exchange_with(n: Net, c: Clock, address: Addr, method: String, target: String, fields: String,
-    capacity: u64, take edit: Option[Edit]) -> Reply waits {
+fn exchange_with(
+    n: Net,
+    c: Clock,
+    address: Addr,
+    method: String,
+    target: String,
+    fields: String,
+    capacity: u64,
+    take edit: Option[Edit],
+) -> Reply waits {
     let mut ask = string.from(method)
     string.push(mut ask, " ")
     string.push(mut ask, target)
@@ -98,8 +147,8 @@ fn exchange_with(n: Net, c: Clock, address: Addr, method: String, target: String
     let raw = string.as_bytes(ask)
     let mut sent: u64 = 0
     while sent < list.len(raw) {
-        let count = result.unwrap(
-            host.send_pair(mut output, list.slice(raw, sent, list.len(raw)), b"", until))
+        let count = result
+            .unwrap(host.send_pair(mut output, list.slice(raw, sent, list.len(raw)), b"", until))
         if count == 0 {
             fail("request not sent")
         }
@@ -148,8 +197,10 @@ fn body(r: Reply) -> View[Bytes] in r {
 fn field(r: Reply, name: String) -> Option[View[Bytes]] in r {
     for i in 0u64 .. r.head.count {
         let f = r.head.fields[i]
-        if std.http1.equal_ascii(list.slice(r.wire, f.name.start, f.name.end),
-            string.as_bytes(name)) {
+        if std.http1.equal_ascii(
+            list.slice(r.wire, f.name.start, f.name.end),
+            string.as_bytes(name),
+        ) {
             return Some(list.slice(r.wire, f.value.start, f.value.end))
         }
     }
@@ -172,13 +223,23 @@ fn decimal(n: u64) -> String {
 
 // A GET for asset_path with the extra fields gives status, payload bytes with a matching
 // Content-Length, the MP3 media type unless 416, Accept-Ranges, and range as Content-Range.
-fn media_range(n: Net, c: Clock, address: Addr, asset_path: String, fields: String, status_is: u16,
-    range: String, payload: Bytes) -> bool waits {
+fn media_range(
+    n: Net,
+    c: Clock,
+    address: Addr,
+    asset_path: String,
+    fields: String,
+    status_is: u16,
+    range: String,
+    payload: Bytes,
+) -> bool waits {
     let r = exchange(n, c, address, "GET", asset_path, fields)
-    status(r) == status_is && body(r) == payload && field_is(r, "Content-Length",
-        decimal(list.len(payload))) && (status_is == 416 || field_is(r, "Content-Type",
-        "audio/mpeg")) && field_is(r, "Accept-Ranges", "bytes") && (range == "" || field_is(r,
-        "Content-Range", range))
+    status(r) == status_is
+        && body(r) == payload
+        && field_is(r, "Content-Length", decimal(list.len(payload)))
+        && (status_is == 416 || field_is(r, "Content-Type", "audio/mpeg"))
+        && field_is(r, "Accept-Ranges", "bytes")
+        && (range == "" || field_is(r, "Content-Range", range))
 }
 
 /// RFC 9110 §14: positions are zero-based and inclusive. A five-byte file ends at 4.
@@ -200,36 +261,67 @@ fn dir_ranges(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let zipped = exchange(n, c, a, "GET", "/style.css", "Accept-Encoding: gzip\r\n")
     let mut decoded: Bytes = list.new()
     result.unwrap(std.flate.decode(mut decoded, Gzip, body(zipped), 512))
-    if status(zipped) != 200 || !field_is(zipped, "Content-Encoding", "gzip") || !field_is(zipped,
-        "Content-Type", "text/css") || decoded != text {
+    if status(zipped) != 200
+        || !field_is(zipped, "Content-Encoding", "gzip")
+        || !field_is(zipped, "Content-Type", "text/css")
+        || decoded != text {
         fail("the gzip sibling was not served as the gzip representation")
     }
-    let prefix = exchange(n, c, a, "GET", "/style.css",
-        "Accept-Encoding: gzip\r\nRange: bytes=0-2\r\n")
-    if status(prefix) != 206 || !field_is(prefix, "Content-Encoding", "gzip") || body(prefix) !=
-        b"\x1f\x8b\x08" {
+    let prefix = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/style.css",
+        "Accept-Encoding: gzip\r\nRange: bytes=0-2\r\n",
+    )
+    if status(prefix) != 206
+        || !field_is(prefix, "Content-Encoding", "gzip")
+        || body(prefix) != b"\x1f\x8b\x08" {
         fail("a range did not apply to the gzip bytes")
     }
     let song = "/music/demo.MP3"
-    let ok = media_range(n, c, a, "/empty.mp3", "Range: bytes=-1\r\n", 200, "", b"") && media_range(
-        n, c, a, song, "Range: bytes=1-3\r\n", 206, "bytes 1-3/5", b"ell") && media_range(n, c, a,
-        song, "Range: bytes=3-\r\n", 206, "bytes 3-4/5", b"lo") && media_range(n, c, a, song,
-        "Range: bytes=-10\r\n", 206, "bytes 0-4/5", b"hello") && media_range(n, c, a, song,
-        "Range: bytes=7-\r\n", 416, "bytes */5", b"") && media_range(n, c, a, "/empty.mp3",
-        "Range: bytes=0-0\r\n", 416, "bytes */0", b"") && media_range(n, c, a, song,
-        "Range: bytes=0-0,2-2\r\n", 200, "", b"hello") && media_range(n, c, a, song,
-        "Range: bytes=1-2\r\nIf-Range: \"stale\"\r\n", 200, "", b"hello") && media_range(n, c, a,
-        "/music/demo-2cf24dba.MP3",
-        "Range: bytes=1-2\r\nIf-Range: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n",
-        206, "bytes 1-2/5", b"el")
+    let ok = media_range(n, c, a, "/empty.mp3", "Range: bytes=-1\r\n", 200, "", b"")
+        && media_range(n, c, a, song, "Range: bytes=1-3\r\n", 206, "bytes 1-3/5", b"ell")
+        && media_range(n, c, a, song, "Range: bytes=3-\r\n", 206, "bytes 3-4/5", b"lo")
+        && media_range(n, c, a, song, "Range: bytes=-10\r\n", 206, "bytes 0-4/5", b"hello")
+        && media_range(n, c, a, song, "Range: bytes=7-\r\n", 416, "bytes */5", b"")
+        && media_range(n, c, a, "/empty.mp3", "Range: bytes=0-0\r\n", 416, "bytes */0", b"")
+        && media_range(n, c, a, song, "Range: bytes=0-0,2-2\r\n", 200, "", b"hello")
+        && media_range(
+            n,
+            c,
+            a,
+            song,
+            "Range: bytes=1-2\r\nIf-Range: \"stale\"\r\n",
+            200,
+            "",
+            b"hello",
+        )
+        && media_range(
+            n,
+            c,
+            a,
+            "/music/demo-2cf24dba.MP3",
+            "Range: bytes=1-2\r\nIf-Range: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n",
+            206,
+            "bytes 1-2/5",
+            b"el",
+        )
     finish(take running)
     holds(ok, "a byte range disagreed with RFC 9110 §14")
 }
 
 /// The response for asset_path is a 200 carrying exactly the bytes the named file
 /// holds now, with their length and their SHA-256 as the ETag, which is returned.
-fn served(d: Dir, n: Net, c: Clock, address: Addr, asset_path: String, name: String) -> Option[
-    Bytes] waits {
+fn served(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    address: Addr,
+    asset_path: String,
+    name: String,
+) -> Option[Bytes] waits {
     let mut expected: Bytes = list.new()
     result.unwrap(std.file.read(d, mut expected, name))
     let mut hash = sha256.start()
@@ -237,13 +329,18 @@ fn served(d: Dir, n: Net, c: Clock, address: Addr, asset_path: String, name: Str
     let digest = sha256.finish(hash)
     let mut tag: Bytes = list.with_capacity(66)
     list.push(mut tag, b'"')
-    std.hex.append_from(mut tag, 32, scoped fn(i: u64) -> u8 {
-        digest[i]
-    })
+    std.hex.append_from(
+        mut tag,
+        32,
+        scoped fn(i: u64) -> u8 {
+            digest[i]
+        },
+    )
     list.push(mut tag, b'"')
     let r = exchange(n, c, address, "GET", asset_path, "")
-    if status(r) != 200 || body(r) != expected || !field_is(r, "Content-Length",
-        decimal(list.len(expected))) {
+    if status(r) != 200
+        || body(r) != expected
+        || !field_is(r, "Content-Length", decimal(list.len(expected))) {
         return None
     }
     if field(r, "ETag")? != tag {
@@ -279,8 +376,10 @@ fn dir_edit(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
         fail("the hashed version was not served")
     }
     let mut alias = string.from("/sdk/entries-")
-    string.push(mut alias,
-        result.unwrap(string.from_utf8(std.http.copy_bytes(list.slice(first, 1, 9)))))
+    string.push(
+        mut alias,
+        result.unwrap(string.from_utf8(std.http.copy_bytes(list.slice(first, 1, 9)))),
+    )
     string.push(mut alias, ".js")
     if served(d, n, c, a, alias, name) == None {
         fail("the fingerprinted name did not serve the hashed version")
@@ -304,16 +403,32 @@ fn dir_edit(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     holds(old_name == 404, "the fingerprinted name of a replaced version still resolved")
 }
 
-fn replaced_mid_send(d: Dir, n: Net, c: Clock, address: Addr, name: String, take before: Bytes,
-    take after: Bytes) -> bool waits {
+fn replaced_mid_send(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    address: Addr,
+    name: String,
+    take before: Bytes,
+    take after: Bytes,
+) -> bool waits {
     result.unwrap(std.file.write(d, name, before))
     let mut url = string.from("/")
     string.push(mut url, name)
     let length = list.len(before)
-    let r = exchange_with(n, c, address, "GET", url, "", length + 65536,
-        Some(Edit(d, name: string.from(name), data: take after)))
-    status(r) == 200 && field_is(r, "Content-Length", decimal(length)) && (list.len(body(r)) <
-        length || body(r) == before)
+    let r = exchange_with(
+        n,
+        c,
+        address,
+        "GET",
+        url,
+        "",
+        length + 65536,
+        Some(Edit(d, name: string.from(name), data: take after)),
+    )
+    status(r) == 200
+        && field_is(r, "Content-Length", decimal(length))
+        && (list.len(body(r)) < length || body(r) == before)
 }
 
 /// The client edits after reading the head while a body larger than the socket
@@ -327,10 +442,24 @@ fn edit_during_send(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] wa
     result.unwrap(std.file.write(d, "grow.bin", b"x"))
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
     let a = running.address
-    let same = replaced_mid_send(d, n, c, a, "same.bin", patterned(16449536, 0),
-        patterned(16449536, 1))
-    let grown = replaced_mid_send(d, n, c, a, "grow.bin", patterned(16449536, 0),
-        patterned(20000000, 1))
+    let same = replaced_mid_send(
+        d,
+        n,
+        c,
+        a,
+        "same.bin",
+        patterned(16449536, 0),
+        patterned(16449536, 1),
+    )
+    let grown = replaced_mid_send(
+        d,
+        n,
+        c,
+        a,
+        "grow.bin",
+        patterned(16449536, 0),
+        patterned(20000000, 1),
+    )
     finish(take running)
     if !same {
         fail("a file rewritten during the send arrived whole with mixed bytes")
@@ -355,28 +484,55 @@ fn embedded_manifest() -> assets.Manifest {
     list.push(mut formats, take gzip)
     let mut names: List[String] = list.with_capacity(1)
     list.push(mut names, string.from("index.html"))
-    let item = assets.Entry(path: take names, fingerprint: string.from("index-2cf24dba.html"),
-        media_type: string.from("text/html"), formats: take formats)
+    let item = assets.Entry(
+        path: take names,
+        fingerprint: string.from("index-2cf24dba.html"),
+        media_type: string.from("text/html"),
+        formats: take formats,
+    )
     let mut entries: List[assets.Entry] = list.with_capacity(2)
     list.push(mut entries, take item)
     let mut sample_path: List[String] = list.with_capacity(1)
     list.push(mut sample_path, "sample.bin")
     let mut sample_formats: List[assets.Representation] = list.with_capacity(1)
-    list.push(mut sample_formats,
-        assets.representation(Identity, patterned(65536, 0), string.from("\"sample\"")))
-    list.push(mut entries, assets.Entry(path: take sample_path,
-        fingerprint: string.from("sample-fingerprint.bin"),
-        media_type: string.from("application/octet-stream"), formats: take sample_formats))
+    list.push(
+        mut sample_formats,
+        assets.representation(Identity, patterned(65536, 0), string.from("\"sample\"")),
+    )
+    list.push(
+        mut entries,
+        assets.Entry(
+            path: take sample_path,
+            fingerprint: string.from("sample-fingerprint.bin"),
+            media_type: string.from("application/octet-stream"),
+            formats: take sample_formats,
+        ),
+    )
     assets.manifest(take entries)
 }
 
-fn validated(n: Net, c: Clock, address: Addr, method: String, target: String, fields: String,
-    status_is: u16, tag: String, cache: String, coding: String, length: String, payload: Bytes) ->
-    bool waits {
+fn validated(
+    n: Net,
+    c: Clock,
+    address: Addr,
+    method: String,
+    target: String,
+    fields: String,
+    status_is: u16,
+    tag: String,
+    cache: String,
+    coding: String,
+    length: String,
+    payload: Bytes,
+) -> bool waits {
     let r = exchange(n, c, address, method, target, fields)
-    status(r) == status_is && field_is(r, "ETag", tag) && field_is(r, "Cache-Control", cache) &&
-        field_is(r, "Content-Encoding", coding) && field_is(r, "Content-Length", length) &&
-        field_is(r, "Vary", "Accept-Encoding") && body(r) == payload
+    status(r) == status_is
+        && field_is(r, "ETag", tag)
+        && field_is(r, "Cache-Control", cache)
+        && field_is(r, "Content-Encoding", coding)
+        && field_is(r, "Content-Length", length)
+        && field_is(r, "Vary", "Accept-Encoding")
+        && body(r) == payload
 }
 
 /// RFC 9110 §14 counts both endpoints: bytes 0-1 of hello are he. The gzip tag
@@ -387,18 +543,68 @@ fn validated(n: Net, c: Clock, address: Addr, method: String, target: String, fi
 fn validators(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let running = start(n, c, tasks, embedded_manifest(), 4096)
     let a = running.address
-    let ok = validated(n, c, a, "GET", "/index.html", "Range: bytes=0-1\r\n", 206, IDENTITY_TAG,
-        "no-cache", "", "2", b"he") && validated(n, c, a, "GET", "/index-2cf24dba.html",
-        "Accept-Encoding: gzip\r\nIf-None-Match: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n",
-        200, GZIP_TAG, "public, max-age=31536000, immutable", "gzip", "25", gzip_hello()) &&
-        validated(n, c, a, "GET", "/index.html",
-        "Accept-Encoding: gzip\r\nIf-None-Match: W/\"3223ab15154bd181c783e5b434b108c68f5798bf10be7eb681faba9b6668bc65\"\r\n",
-        304, GZIP_TAG, "no-cache", "gzip", "", b"") && validated(n, c, a, "HEAD", "/index.html",
-        "Accept-Encoding: gzip;q=0\r\n", 200, IDENTITY_TAG, "no-cache", "", "5", b"")
+    let ok = validated(
+        n,
+        c,
+        a,
+        "GET",
+        "/index.html",
+        "Range: bytes=0-1\r\n",
+        206,
+        IDENTITY_TAG,
+        "no-cache",
+        "",
+        "2",
+        b"he",
+    )
+        && validated(
+            n,
+            c,
+            a,
+            "GET",
+            "/index-2cf24dba.html",
+            "Accept-Encoding: gzip\r\nIf-None-Match: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n",
+            200,
+            GZIP_TAG,
+            "public, max-age=31536000, immutable",
+            "gzip",
+            "25",
+            gzip_hello(),
+        )
+        && validated(
+            n,
+            c,
+            a,
+            "GET",
+            "/index.html",
+            "Accept-Encoding: gzip\r\nIf-None-Match: W/\"3223ab15154bd181c783e5b434b108c68f5798bf10be7eb681faba9b6668bc65\"\r\n",
+            304,
+            GZIP_TAG,
+            "no-cache",
+            "gzip",
+            "",
+            b"",
+        )
+        && validated(
+            n,
+            c,
+            a,
+            "HEAD",
+            "/index.html",
+            "Accept-Encoding: gzip;q=0\r\n",
+            200,
+            IDENTITY_TAG,
+            "no-cache",
+            "",
+            "5",
+            b"",
+        )
     let range = exchange(n, c, a, "GET", "/sample.bin", "Range: bytes=139-32906\r\n")
-    let range_ok = status(range) == 206 && field_is(range, "Content-Range",
-        "bytes 139-32906/65536") && field_is(range, "Content-Length", "32768") && field_is(range,
-        "Transfer-Encoding", "") && patterned_body_is(range, 139, 32907)
+    let range_ok = status(range) == 206
+        && field_is(range, "Content-Range", "bytes 139-32906/65536")
+        && field_is(range, "Content-Length", "32768")
+        && field_is(range, "Transfer-Encoding", "")
+        && patterned_body_is(range, 139, 32907)
     finish(take running)
     if !ok {
         fail("a validator, coding or cache directive disagreed with RFC 9110")
@@ -447,16 +653,19 @@ fn disk_budget_and_mount(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), (
     list.push(mut mount, "vm")
     list.push(mut mount, "assets")
     list.push(mut mount, "r1")
-    let files = result.unwrap(bound bytes 65536 {
-        result.unwrap(assets.from_dir(d, take mount))
-    })
+    let files = result.unwrap(
+        bound bytes 65536 {
+            result.unwrap(assets.from_dir(d, take mount))
+        },
+    )
     let running = start(n, c, tasks, take files, 4096)
     let a = running.address
     let mounted = exchange(n, c, a, "GET", "/vm/assets/r1/x", "")
-    let mount_ok = status(mounted) == 200 && body(mounted) == b"mounted" && status(
-        exchange(n, c, a, "GET", "/other/x", "")) == 404 && status(
-        exchange(n, c, a, "GET", "/vm/assets/r10/x", "")) == 404 && status(
-        exchange(n, c, a, "GET", "/vm/assets/r1/missing", "")) == 404
+    let mount_ok = status(mounted) == 200
+        && body(mounted) == b"mounted"
+        && status(exchange(n, c, a, "GET", "/other/x", "")) == 404
+        && status(exchange(n, c, a, "GET", "/vm/assets/r10/x", "")) == 404
+        && status(exchange(n, c, a, "GET", "/vm/assets/r1/missing", "")) == 404
     let whole = exchange(n, c, a, "GET", "/vm/assets/r1/film.mp4", "")
     let whole_ok = status(whole) == 200 && patterned_body_is(whole, 0, FILM_BYTES)
     let part = exchange(n, c, a, "GET", "/vm/assets/r1/film.mp4", "Range: bytes=32773-92000\r\n")
@@ -469,9 +678,12 @@ fn disk_budget_and_mount(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), (
 }
 
 fn shell_is(r: Reply, expected: Bytes) -> bool {
-    status(r) == 200 && body(r) == expected && field_is(r, "Cache-Control", "no-cache") && field_is(
-        r, "Content-Type", "text/html") && field_is(r, "X-Content-Type-Options", "nosniff") &&
-        field_is(r, "X-Asset-Miss", "")
+    status(r) == 200
+        && body(r) == expected
+        && field_is(r, "Cache-Control", "no-cache")
+        && field_is(r, "Content-Type", "text/html")
+        && field_is(r, "X-Content-Type-Options", "nosniff")
+        && field_is(r, "X-Asset-Miss", "")
 }
 
 @test
@@ -482,18 +694,30 @@ fn spa_fallback_and_status(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(),
     let files = result.unwrap(assets.from_dir(d, list.new()))
     let running = start(n, c, tasks, take files, 4096)
     let a = running.address
-    if !shell_is(exchange(n, c, a, "GET", "/", ""), b"root") || !shell_is(
-        exchange(n, c, a, "GET", "/docs/intro?q=1", ""), b"hello") {
+    if !shell_is(exchange(n, c, a, "GET", "/", ""), b"root")
+        || !shell_is(exchange(n, c, a, "GET", "/docs/intro?q=1", ""), b"hello") {
         fail("the mount root and extensionless route did not serve their respective SPA shells")
     }
     let exact = exchange(n, c, a, "GET", "/help", "")
-    let conditional = exchange(n, c, a, "GET", "/docs/intro",
-        "If-None-Match: W/\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n")
+    let conditional = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/docs/intro",
+        "If-None-Match: W/\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n",
+    )
     let head = exchange(n, c, a, "HEAD", "/docs/intro", "")
-    if status(exact) != 200 || body(exact) != b"exact match" || status(conditional) != 304 || body(
-        conditional) != b"" || !field_is(conditional, "ETag", IDENTITY_TAG) || !field_is(
-        conditional, "Cache-Control", "no-cache") || !field_is(conditional, "X-Asset-Miss", "") ||
-        status(head) != 200 || body(head) != b"" || !field_is(head, "Content-Length", "5") {
+    if status(exact) != 200
+        || body(exact) != b"exact match"
+        || status(conditional) != 304
+        || body(conditional) != b""
+        || !field_is(conditional, "ETag", IDENTITY_TAG)
+        || !field_is(conditional, "Cache-Control", "no-cache")
+        || !field_is(conditional, "X-Asset-Miss", "")
+        || status(head) != 200
+        || body(head) != b""
+        || !field_is(head, "Content-Length", "5") {
         fail("falling back did not preserve exact matches, validation or HEAD semantics")
     }
     for target in ["/missing.js", "/.env", "/docs/.hidden", "/%2f", "/%00", "/%5c"] {
@@ -506,8 +730,8 @@ fn spa_fallback_and_status(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(),
     result.unwrap(std.file.remove(d, "index.html"))
     let shell_server = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
     let shell_addr = shell_server.address
-    let only_shell = shell_is(exchange(n, c, shell_addr, "GET", "/", ""), b"hello") && shell_is(
-        exchange(n, c, shell_addr, "GET", "/docs/intro", ""), b"hello")
+    let only_shell = shell_is(exchange(n, c, shell_addr, "GET", "/", ""), b"hello")
+        && shell_is(exchange(n, c, shell_addr, "GET", "/docs/intro", ""), b"hello")
     finish(take shell_server)
     if !only_shell {
         fail("the alternate shell did not cover the root without an index")
@@ -519,9 +743,9 @@ fn spa_fallback_and_status(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(),
     let mounted_files = result.unwrap(assets.from_dir(d, take mount))
     let mount_server = start(n, c, tasks, take mounted_files, 4096)
     let mount_addr = mount_server.address
-    let mounted = shell_is(exchange(n, c, mount_addr, "GET", "/sub", ""), b"only index") &&
-        shell_is(exchange(n, c, mount_addr, "GET", "/sub/", ""), b"only index") && shell_is(
-        exchange(n, c, mount_addr, "GET", "/sub/docs/intro", ""), b"only index")
+    let mounted = shell_is(exchange(n, c, mount_addr, "GET", "/sub", ""), b"only index")
+        && shell_is(exchange(n, c, mount_addr, "GET", "/sub/", ""), b"only index")
+        && shell_is(exchange(n, c, mount_addr, "GET", "/sub/docs/intro", ""), b"only index")
     for target in ["/", "/submarine", "/other/route", "/sub/missing.css"] {
         let miss = exchange(n, c, mount_addr, "GET", target, "")
         if status(miss) != 404 || !field_is(miss, "X-Asset-Miss", "1") {
@@ -541,7 +765,9 @@ fn http_dir_asset_exact_path_index(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
     result.unwrap(std.file.write(d, "b/app-2cf24dba.js", b"hello"))
     let files = result.unwrap(assets.from_dir(d, ["static"]))
     let running = start(n, c, tasks, take files, 4096)
-    let cases: List[(String, Bytes, bool)] = [
+    let cases: List[
+        (String, Bytes, bool),
+    ] = [
         ("/static/a/%61pp.js", b"hello", false),
         ("/static/a/app-2cf24dba.js", b"hello", true),
         ("/static/b/app.js", b"world", false),
@@ -555,8 +781,12 @@ fn http_dir_asset_exact_path_index(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
         } else {
             "no-cache"
         }
-        holds(status(reply) == 200 && body(reply) == expected && field_is(reply, "Cache-Control",
-            cache), string.from(url))?
+        holds(
+            status(reply) == 200
+                && body(reply) == expected
+                && field_is(reply, "Cache-Control", cache),
+            string.from(url),
+        )?
     }
     let missing = exchange(n, c, running.address, "GET", "/static/a/app-486ea462.js", "")
     holds(status(missing) == 404, "cross-directory fingerprint matched")?
@@ -570,8 +800,33 @@ fn http_dir_asset_exact_path_index(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
 
 @test
 fn http_dir_asset_brotli_sidecars(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
-    let gzip: Bytes = [31, 139, 8, 0, 0, 0, 0, 0, 0, 3, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16,
-        54, 5, 0, 0, 0]
+    let gzip: Bytes = [
+        31,
+        139,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        203,
+        72,
+        205,
+        201,
+        201,
+        7,
+        0,
+        134,
+        166,
+        16,
+        54,
+        5,
+        0,
+        0,
+        0,
+    ]
     let brotli: Bytes = [11, 2, 128, 104, 101, 108, 108, 111, 3]
     result.unwrap(std.file.write(d, "app.js", b"hello"))
     result.unwrap(std.file.write(d, "app.js.gz", gzip))
@@ -579,18 +834,36 @@ fn http_dir_asset_brotli_sidecars(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Res
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
     let url = "/app-2cf24dba.js"
     let br = exchange(n, c, running.address, "GET", url, "Accept-Encoding: gzip, br\r\n")
-    holds(status(br) == 200 && body(br) == brotli && field_is(br, "Content-Encoding", "br") &&
-        field_is(br, "ETag",
-        "\"ee016f148c5cf6a023e9367a1759b30845c6ece5d9fac9266db375c8b5ba5c50\"") && field_is(br,
-        "Vary", "Accept-Encoding") && field_is(br, "Cache-Control",
-        "public, max-age=31536000, immutable"), "Brotli variant")?
+    holds(
+        status(br) == 200
+            && body(br) == brotli
+            && field_is(br, "Content-Encoding", "br")
+            && field_is(
+                br,
+                "ETag",
+                "\"ee016f148c5cf6a023e9367a1759b30845c6ece5d9fac9266db375c8b5ba5c50\"",
+            )
+            && field_is(br, "Vary", "Accept-Encoding")
+            && field_is(br, "Cache-Control", "public, max-age=31536000, immutable"),
+        "Brotli variant",
+    )?
     let gz = exchange(n, c, running.address, "GET", url, "Accept-Encoding: gzip, br;q=0\r\n")
-    holds(status(gz) == 200 && body(gz) == gzip && field_is(gz, "Content-Encoding", "gzip") &&
-        field_is(gz, "ETag",
-        "\"f901eda57fd86d4239806fd4b76f64036c1c20711267a7bc776ab2aa45069b2a\""), "gzip variant")?
+    holds(
+        status(gz) == 200
+            && body(gz) == gzip
+            && field_is(gz, "Content-Encoding", "gzip")
+            && field_is(
+                gz,
+                "ETag",
+                "\"f901eda57fd86d4239806fd4b76f64036c1c20711267a7bc776ab2aa45069b2a\"",
+            ),
+        "gzip variant",
+    )?
     let plain = exchange(n, c, running.address, "GET", url, "Accept-Encoding: identity\r\n")
-    holds(status(plain) == 200 && body(plain) == b"hello" && field_is(plain, "Content-Encoding",
-        ""), "identity variant")?
+    holds(
+        status(plain) == 200 && body(plain) == b"hello" && field_is(plain, "Content-Encoding", ""),
+        "identity variant",
+    )?
     for path in ["/app.js.br", "/app.js.gz"] {
         let hidden = exchange(n, c, running.address, "GET", path, "")
         holds(status(hidden) == 404, string.from(path))?
