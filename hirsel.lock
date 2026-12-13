@@ -10,9 +10,9 @@ pkg_v1.Lock(
         )),
         ("hirsel.ai/mime@1", LockRow(
             kind: Published(
-                version: "1.0.0",
-                root: "sha256:297c21de8ed72fbf583954f7b38bc885fbda8e91820d2361821def4a81b55d80",
-                source: Git(url: "https://github.com/hirsel-lang/mime", rev: "9e8e2aa42054aed7f24e193f071c800ddf5e5ef5"),
+                version: "1.0.2",
+                root: "sha256:5a50d0489078424fb2542cff07d6dbe7c48a28506bc1ef877d436d7f9167351c",
+                source: Git(url: "https://github.com/hirsel-lang/mime", rev: "b5d56358b418f75b6920c70a053bbbd9293a1db4"),
             ),
             edges: ["std@1"],
         )),
