@@ -1,6 +1,6 @@
 pkg_v1.Package(
     name: "hirsel.ai/assets",
-    version: "1.2.1",
+    version: "1.2.2",
     min_hirsel: "0.5.0",
     description: Some("Static HTTP assets, SPA fallback, and live sites on an HTTP or WebSocket listener."),
     topics: Some(["http", "static-files", "web", "spa", "assets"]),
@@ -12,13 +12,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/mime",
                 major: 1,
-                root: "sha256:297c21de8ed72fbf583954f7b38bc885fbda8e91820d2361821def4a81b55d80",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/mime",
-                    rev: "9e8e2aa42054aed7f24e193f071c800ddf5e5ef5",
-                    reference: None,
-                    dir: None,
-                ),
+                root: "sha256:3e59ece1992a408047e3cdfa240115f00eab82e0fad6c198a31a0aafb45ddac9",
+                locator: Registry("https://pkg.hirsel.ai"),
                 authority: [],
             ),
         ),
