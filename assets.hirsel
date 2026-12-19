@@ -473,188 +473,48 @@ fn name_kind(item: Entry, requested: List[String]) -> u8 noalloc {
     }
 }
 
-// --- Accept-Encoding negotiation -------------------------------------------------
-// This block is the `std.http1` Step 1A contract (`EncodingWeights` with `zstd`,
-// `ContentCoding`, `Codings`, `codings`, `accept_encoding`, `negotiate`), kept private
-// until that release is the package floor. Step 2 deletes the block and calls the std
-// functions of the same names. Oracle: RFC 9110 §12.5.3 and §8.4.1.3.
+// --- Accept-Encoding negotiation: std.http1 (RFC 9110 §12.5.3 and §8.4.1.3) -------
 
-/// Quality weights in thousandths, one per coding and the wildcard.
-type EncodingWeights {
-    identity: Option[u16],
-    gzip: Option[u16],
-    zstd: Option[u16],
-    brotli: Option[u16],
-    wildcard: Option[u16]
-}
-
-type ContentCoding: key = Identity | Gzip | Zstd | Brotli
-
-/// The set of codings a responder can produce.
-type Codings: key {
-    bits: u8
-}
-
-fn coding_bit(c: ContentCoding) -> u8 noalloc {
+fn content_coding(c: Coding) -> std.http1.ContentCoding noalloc {
     match c {
-        Identity => 1u8,
-        Gzip => 2u8,
-        Zstd => 4u8,
-        Brotli => 8u8,
+        Identity => std.http1.Identity,
+        Gzip => std.http1.Gzip,
+        Brotli => std.http1.Brotli,
     }
 }
 
-fn content_coding(c: Coding) -> ContentCoding noalloc {
-    match c {
-        Identity => Identity,
-        Gzip => Gzip,
-        Brotli => Brotli,
-    }
-}
-
-fn offers(available: Codings, c: ContentCoding) -> bool noalloc {
-    (available.bits & coding_bit(c)) != 0u8
-}
-
-fn weight(parameter: Bytes) -> Option[u16] noalloc {
-    let p = std.http1.trim_ows(parameter)
-    let n = list.len(p)
-    if n < 3
-        || n > 7
-        || (p[0] != b'q' && p[0] != b'Q')
-        || p[1] != b'='
-        || (p[2] != b'0' && p[2] != b'1') {
-        return None
-    }
-    let whole = p[2] == b'1'
-    let mut value: u16 = if whole {
-        1000
-    } else {
-        0
-    }
-    if n == 3 {
-        return Some(value)
-    }
-    if p[3] != b'.' {
-        return None
-    }
-    let mut factor: u16 = 100
-    for i in 4 .. n {
-        let digit = p[i]
-        if !int.is_ascii_digit(digit) || whole && digit != b'0' {
-            return None
-        }
-        let d: u16 = int.widen(digit - b'0')
-        value += factor * d
-        factor /= 10
-    }
-    Some(value)
-}
-
-fn higher(current: Option[u16], proposed: u16) -> Option[u16] noalloc {
-    match current {
-        Some(existing) => Some(order.max(existing, proposed)),
-        None => Some(proposed),
-    }
-}
-
-/// Accumulates one Accept-Encoding field. Codings compare case-insensitively,
-/// `x-gzip` counts as `gzip`, a repeated coding keeps its greatest weight, and a
-/// member with an invalid weight is dropped.
-fn accept_encoding(mut q: EncodingWeights, raw: Bytes) noalloc {
-    let n = list.len(raw)
-    let mut from: u64 = 0
-    while from < n {
-        let mut end = from
-        while end < n && raw[end] != b',' {
-            end += 1
-        }
-        let mut semicolon = from
-        while semicolon < end && raw[semicolon] != b';' {
-            semicolon += 1
-        }
-        let coding = std.http1.trim_ows(list.slice(raw, from, semicolon))
-        let item = if semicolon == end {
-            Some(1000u16)
-        } else {
-            weight(list.slice(raw, semicolon + 1, end))
-        }
-        if let Some(amount) = item {
-            if coding == string.as_bytes("*") {
-                q.wildcard = higher(q.wildcard, amount)
-            } else if std.http1.equal_ascii(coding, string.as_bytes("br")) {
-                q.brotli = higher(q.brotli, amount)
-            } else if std.http1.equal_ascii(coding, string.as_bytes("zstd")) {
-                q.zstd = higher(q.zstd, amount)
-            } else if std.http1.equal_ascii(coding, string.as_bytes("gzip"))
-                || std.http1.equal_ascii(coding, string.as_bytes("x-gzip")) {
-                q.gzip = higher(q.gzip, amount)
-            } else if std.http1.equal_ascii(coding, string.as_bytes("identity")) {
-                q.identity = higher(q.identity, amount)
-            }
-        }
-        from = end + 1
-    }
-}
-
-/// The coding to send: the highest positive weight among `available`, ties broken
-/// `br > zstd > gzip > identity`. A listed coding uses its own weight and `*` weighs
-/// every unlisted coding. Unlisted identity without `*` stays acceptable (§12.5.3) at
-/// the lowest weight, 1, so it loses to any listed coding and a missing or empty
-/// Accept-Encoding selects it. None when nothing is acceptable.
-fn negotiate(q: EncodingWeights, available: Codings) -> Option[ContentCoding] noalloc {
-    let any = option.unwrap_or(q.wildcard, 0u16)
-    let mut best: Option[ContentCoding] = None
-    let mut highest: u16 = 0
-    let brotli = option.unwrap_or(q.brotli, any)
-    if offers(available, Brotli) && brotli > highest {
-        best = Some(Brotli)
-        highest = brotli
-    }
-    let zstd = option.unwrap_or(q.zstd, any)
-    if offers(available, Zstd) && zstd > highest {
-        best = Some(Zstd)
-        highest = zstd
-    }
-    let gzip = option.unwrap_or(q.gzip, any)
-    if offers(available, Gzip) && gzip > highest {
-        best = Some(Gzip)
-        highest = gzip
-    }
-    let identity = option.unwrap_or(q.identity, option.unwrap_or(q.wildcard, 1u16))
-    if offers(available, Identity) && identity > highest {
-        best = Some(Identity)
-    }
-    best
-}
-// --- end of the Step 1A mirror ----------------------------------------------------
-
-fn qualities(req: std.http.Request) -> EncodingWeights {
-    let mut q = EncodingWeights(
-        identity: None,
-        gzip: None,
-        zstd: None,
-        brotli: None,
-        wildcard: None,
-    )
+fn qualities(req: std.http.Request) -> std.http1.EncodingWeights {
+    let mut q = std.http1.encoding_weights()
     let name = string.as_bytes("Accept-Encoding")
     let mut i: u64 = 0
     while let Some(raw) = std.http.field_at(req, name, i) {
-        accept_encoding(mut q, raw)
+        std.http1.accept_encoding(mut q, raw)
         i += 1
     }
     q
 }
 
-fn available(item: Entry) -> Codings noalloc {
-    let mut bits = 0u8
+fn available(item: Entry) -> std.http1.Codings noalloc {
+    let mut identity = false
+    let mut gzip = false
+    let mut brotli = false
     for i in 0u64 .. list.len(item.formats) {
-        bits = bits | coding_bit(content_coding(item.formats[i].coding))
+        match item.formats[i].coding {
+            Identity => {
+                identity = true
+            },
+            Gzip => {
+                gzip = true
+            },
+            Brotli => {
+                brotli = true
+            },
+        }
     }
-    Codings(bits)
+    std.http1.codings(identity, gzip, false, brotli)
 }
 
-fn format_of(item: Entry, coding: ContentCoding) -> Option[View[Representation]] in item noalloc {
+fn format_of(item: Entry, coding: std.http1.ContentCoding) -> Option[View[Representation]] in item noalloc {
     for i in 0u64 .. list.len(item.formats) {
         if content_coding(item.formats[i].coding) == coding {
             return list.get(item.formats, i)
@@ -662,9 +522,6 @@ fn format_of(item: Entry, coding: ContentCoding) -> Option[View[Representation]]
     }
     None
 }
-
-/// Identity only: the representation left when every sidecar is invalid.
-const IDENTITY_ONLY: Codings = Codings(bits: 1)
 
 fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
     let input = std.http1.trim_ows(raw)
@@ -812,11 +669,11 @@ fn not_acceptable() -> Result[std.http.Response, std.http.HandlerError] {
 fn identity_reply(
     req: std.http.Request,
     item: Entry,
-    q: EncodingWeights,
+    q: std.http1.EncodingWeights,
     identity: Representation,
     immutable: bool,
 ) -> Result[std.http.Response, std.http.HandlerError] {
-    if negotiate(q, IDENTITY_ONLY) == None {
+    if std.http1.negotiate(q, std.http1.codings(true, false, false, false)) == None {
         return not_acceptable()
     }
     version_reply(req, item, identity, immutable)
@@ -834,7 +691,7 @@ fn file_reply(
     immutable: bool,
 ) -> Result[std.http.Response, std.http.HandlerError] waits {
     let q = qualities(req)
-    if let Some(indexed) = format_of(item, Identity) {
+    if let Some(indexed) = format_of(item, std.http1.Identity) {
         match version_now(indexed) {
             Ok(None) => {},
             // A fingerprinted name belongs to the hashed version only.
@@ -844,16 +701,16 @@ fn file_reply(
             Error(_) => fail("asset could not be read for its response"),
         }
     }
-    let Some(coding) = negotiate(q, available(item)) else {
+    let Some(coding) = std.http1.negotiate(q, available(item)) else {
         return not_acceptable()
     }
     let selected = option.unwrap(format_of(item, coding))
-    if coding == Identity {
+    if coding == std.http1.Identity {
         return version_reply(req, item, selected, immutable)
     }
     match version_now(selected) {
         Ok(None) => version_reply(req, item, selected, immutable),
-        Ok(Some(_)) | Error(NotFound) => match format_of(item, Identity) {
+        Ok(Some(_)) | Error(NotFound) => match format_of(item, std.http1.Identity) {
             Some(identity) => identity_reply(req, item, q, identity, immutable),
             None => not_acceptable(),
         },

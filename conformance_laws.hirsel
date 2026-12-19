@@ -232,11 +232,12 @@ fn conformance_conditional_etag_and_negotiation(
     }
     // 2. Accept-Encoding negotiation over {identity, gzip, br} (RFC 9110 §12.5.3, §8.4.1.3).
     // The highest positive q wins and ties go br > gzip > identity. A listed coding uses its
-    // own q, `*` weighs every unlisted coding, and unlisted identity weighs 1, so a missing
-    // or empty field selects identity. `x-gzip` is gzip, names ignore case, a repeated coding
-    // keeps its greatest q, and an invalid q drops its member. When nothing is acceptable
-    // the reply is 406. Every reply carries Vary: Accept-Encoding. "" in the coding column
-    // means identity; a 406 carries no Content-Encoding.
+    // own q, `*` weighs every unlisted coding, and unlisted identity ranks below every
+    // positive q, so a missing or empty field selects identity. `x-gzip` is gzip, names
+    // ignore case, a repeated coding keeps its greatest q, and an invalid q drops its
+    // member. When nothing is acceptable the reply is 406. Every reply carries
+    // Vary: Accept-Encoding. "" in the coding column means identity; a 406 carries no
+    // Content-Encoding.
     let cases: List[
         (String, u16, String),
     ] = [

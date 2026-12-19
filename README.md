@@ -107,13 +107,14 @@ through `std.http.response_slice` without copying the payload.
 The original path uses `no-cache`. The alias includes the first eight hex digits
 of the identity SHA-256 and uses `public, max-age=31536000, immutable`.
 `Accept-Encoding` selects a representation before conditionals and ranges are
-evaluated. The highest q-value among the available codings wins; ties prefer
-`br`, then `gzip`, then identity. `x-gzip` counts as `gzip`, coding names
-ignore case, and a coding listed more than once takes its greatest q. `*`
-covers every coding not listed. An explicit q, including `q=0`, overrides `*`.
-Identity remains acceptable at the lowest preference unless `identity;q=0` or
-`*;q=0` excludes it. A missing or empty `Accept-Encoding` selects identity. When
-nothing available is acceptable, the response is 406.
+evaluated by `std.http1.negotiate` (Hirsel 0.6.0 and later). The highest q-value
+among the available codings wins; ties prefer `br`, then `gzip`, then identity.
+`x-gzip` counts as `gzip`, coding names ignore case, and a coding listed more
+than once takes its greatest q. `*` covers every coding not listed. An explicit
+q, including `q=0`, overrides `*`. Identity remains acceptable at the lowest
+preference unless `identity;q=0` or `*;q=0` excludes it. A missing or empty
+`Accept-Encoding` selects identity. When nothing available is acceptable, the
+response is 406.
 
 Each representation's quoted SHA-256 is its strong ETag. Every 200, 206, 304,
 406 and 416 asset response carries `Vary: Accept-Encoding`. `If-None-Match`
