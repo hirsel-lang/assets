@@ -26,10 +26,27 @@ serves at `/vm/assets/r1/x`. Pass `list.new()` to mount at `/`.
 The builder walks subdirectories and assigns a media type by file extension,
 ignoring ASCII case. Unknown extensions use `application/octet-stream`. A read
 failure, symbolic link, or collision between an original and fingerprinted URL
-fails the build. For text, JavaScript, JSON, SVG and WebAssembly, place optional
-`.gz` and `.br` siblings beside the original at build time. The server negotiates
-gzip, Brotli and identity on the original URL and serves byte ranges over the
-selected representation.
+fails the build.
+
+For text, JavaScript, JSON, SVG and WebAssembly, the directory may hold `.gz`
+and `.br` siblings beside the original. Every sibling must be bound by a
+`.hirsel-codings` file at the root of `web`:
+
+```text
+hirsel-codings 1
+br <identity sha256> <sidecar sha256> <path>
+gzip <identity sha256> <sidecar sha256> <path>
+```
+
+Digests are lowercase hex. `<path>` is the original's path relative to `web`,
+with `/` separators and no control characters. Lines are sorted in byte order,
+one per line, each ending in a newline. The build fails with
+`StaleSidecar(name)` when a sibling has no record, a record names a missing
+sibling, or either digest differs from the bytes on disk. It fails with
+`BadCodings(line)` when the file is malformed; line 0 means the file as a whole.
+`.hirsel-codings` itself is never served. Any encoder may produce the siblings;
+the build checks only the binding, and `hirsel pack`, deploy and the server need
+no encoder.
 
 ## Serving
 
@@ -59,8 +76,14 @@ with 500.
 This check is the whole mechanism, so `hirsel dev` and other long-running
 servers need no file watcher. Two limits follow from what a version is. An edit
 that keeps the size and lands in the same file system timestamp tick as the
-hashed version is not seen. Regenerate compressed siblings after editing the
-original. Each sibling has its own validator and file version.
+hashed version is not seen.
+
+Each sibling has its own validator and file version. Before serving any
+representation, `respond` checks the original and the selected sibling. If the
+original changed, its siblings no longer apply: the response is the current
+original, `no-cache`, under its new ETag, and the old fingerprint gets 404. If
+only a sibling changed or disappeared, the response is the original. Rewrite the
+siblings and their binding and rebuild the manifest after an edit.
 
 The connection opens the file under the manifest's read-only grant and sends its
 byte span through its existing output buffer. `std.http` compares the open file
@@ -83,13 +106,25 @@ through `std.http.response_slice` without copying the payload.
 
 The original path uses `no-cache`. The alias includes the first eight hex digits
 of the identity SHA-256 and uses `public, max-age=31536000, immutable`.
-`Accept-Encoding` selects a representation. Each carries its own strong ETag and
-`Vary: Accept-Encoding`. A matching `If-None-Match` gives 304. Asset
+`Accept-Encoding` selects a representation before conditionals and ranges are
+evaluated. The highest q-value among the available codings wins; ties prefer
+`br`, then `gzip`, then identity. `x-gzip` counts as `gzip`, coding names
+ignore case, and a coding listed more than once takes its greatest q. `*`
+covers every coding not listed. An explicit q, including `q=0`, overrides `*`.
+Identity remains acceptable at the lowest preference unless `identity;q=0` or
+`*;q=0` excludes it. A missing or empty `Accept-Encoding` selects identity. When
+nothing available is acceptable, the response is 406.
+
+Each representation's quoted SHA-256 is its strong ETag. Every 200, 206, 304,
+406 and 416 asset response carries `Vary: Accept-Encoding`. `If-None-Match`
+uses weak comparison against the selected representation and gives 304. Asset
 representations include `X-Content-Type-Options: nosniff`.
 
 GET accepts a single inclusive, open-ended, or suffix byte range. A 206 includes
-the media type and `Content-Range` for the selected representation. An
-unsatisfiable range gives 416 with `Content-Range: bytes */length`. A positive
+the media type and `Content-Range` for the selected representation, counted in
+its encoded bytes. `If-Range` uses strong comparison with the selected
+representation's ETag. An unsatisfiable range gives 416 with
+`Content-Range: bytes */length`. A positive
 suffix on an empty file gives an empty 200. Multiple ranges or a mismatched
 `If-Range` give the full 200 response. HEAD reports the full representation
 length and omits the body.
@@ -132,6 +167,12 @@ version that head describes. The SPA law checks both shell orders, mount
 boundaries, status inspection, and conditional requests. The site laws exercise
 the pre-upgrade HTTP writer over loopback, including HEAD, directory replacement,
 and SDK inventory enforcement.
+
+`sidecar_laws.hirsel` serves fixed Brotli 1.2.1 and zlib 1.3 output for a fixed input.
+It checks negotiation, validators, ranges and `Vary` on each representation,
+and that sidecars and the binding file never serve under their own names. It
+checks each binding refusal and the drift of a sibling or an original after the
+build. `conformance_laws.hirsel` holds the `Accept-Encoding` table.
 
 ## License
 

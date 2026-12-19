@@ -65,8 +65,156 @@ fn file_type(name: String) -> (String, bool) {
     }
 }
 
-/// A directory read failed, a symlink was encountered, or two assets claimed the same URL.
-pub type BuildError = AssetRead(std.dir.WalkError) | AssetSymlink(String) | UrlCollision(String)
+/// A directory read failed, a symlink was encountered, two assets claimed the same URL,
+/// the binding file is malformed at a 1-based line (0 when it is not a regular UTF-8
+/// file ending in a newline), or a sidecar and its binding row disagree. StaleSidecar
+/// names a `.gz`/`.br` sibling that has no row, whose row binds other identity or sidecar
+/// bytes, or whose row names a file that is absent.
+pub type BuildError =
+    AssetRead(std.dir.WalkError)
+    | AssetSymlink(String)
+    | UrlCollision(String)
+    | BadCodings(u64)
+    | StaleSidecar(String)
+
+/// The file at the root of a release tree that binds each sidecar to its original.
+/// It is never indexed or served.
+pub const CODINGS_FILE: String = ".hirsel-codings"
+
+const CODINGS_HEADER: String = "hirsel-codings 1"
+
+/// One row: the sidecar's path and the quoted SHA-256 of the identity and sidecar bytes.
+type Binding {
+    sidecar: String,
+    identity_tag: String,
+    sidecar_tag: String
+}
+
+/// Rows in file order; `index` maps a sidecar path to its row and `used` marks rows
+/// a sidecar on disk consumed.
+type Bindings {
+    rows: List[Binding],
+    index: Map[String, u64],
+    used: List[bool]
+}
+
+fn lower_hex(b: Bytes) -> bool noalloc {
+    if list.len(b) != 64 {
+        return false
+    }
+    for i in 0u64 .. 64 {
+        let c = b[i]
+        if !(c >= b'0' && c <= b'9' || c >= b'a' && c <= b'f') {
+            return false
+        }
+    }
+    true
+}
+
+fn quoted(hex: String) -> String {
+    let mut tag = string.with_capacity(66)
+    string.push(mut tag, "\"")
+    string.push(mut tag, hex)
+    string.push(mut tag, "\"")
+    take tag
+}
+
+/// One record: `<br|gzip> <identity-sha256> <sidecar-sha256> <identity-path>`, lowercase
+/// hex, single spaces, the path last so it may hold spaces but no control byte.
+fn binding(line: String) -> Option[Binding] {
+    let raw = string.as_bytes(line)
+    let (suffix, at) = if string.starts_with(line, "br ") {
+        (".br", 3u64)
+    } else if string.starts_with(line, "gzip ") {
+        (".gz", 5u64)
+    } else {
+        return None
+    }
+    let n = list.len(raw)
+    if n < at + 132
+        || raw[at + 64] != b' '
+        || raw[at + 129] != b' '
+        || !lower_hex(list.slice(raw, at, at + 64))
+        || !lower_hex(list.slice(raw, at + 65, at + 129)) {
+        return None
+    }
+    for i in at + 130 .. n {
+        if raw[i] < 0x20 || raw[i] == 0x7f {
+            return None
+        }
+    }
+    let mut sidecar = string.from(string.slice(line, at + 130, n))
+    string.push(mut sidecar, suffix)
+    Some(Binding(
+        sidecar: take sidecar,
+        identity_tag: quoted(string.from(string.slice(line, at, at + 64))),
+        sidecar_tag: quoted(string.from(string.slice(line, at + 65, at + 129))),
+    ))
+}
+
+/// Parses the canonical binding file: the header line, then records in strictly
+/// ascending bytewise order, each line ending in a newline.
+fn parse_codings(take raw: Bytes) -> Result[Bindings, BuildError] {
+    let Ok(take text) = string.from_utf8(take raw) else {
+        return Error(BadCodings(0))
+    }
+    let end = string.byte_len(text)
+    if end == 0 || !string.ends_with(text, "\n") {
+        return Error(BadCodings(0))
+    }
+    let mut bindings = Bindings(rows: list.new(), index: map.new(), used: list.new())
+    let mut line_no = 0u64
+    let mut at = 0u64
+    let mut previous = string.new()
+    while at < end {
+        let Some(cut) = string.find(text, at, "\n") else {
+            return Error(BadCodings(line_no + 1))
+        }
+        line_no += 1
+        let line = string.from(string.slice(text, at, cut))
+        at = cut + 1
+        if line_no == 1 {
+            if line != CODINGS_HEADER {
+                return Error(BadCodings(1))
+            }
+            continue
+        }
+        if line_no > 2 && order.compare(previous, line) != Less {
+            return Error(BadCodings(line_no))
+        }
+        let Some(take row) = binding(line) else {
+            return Error(BadCodings(line_no))
+        }
+        if map.contains(bindings.index, row.sidecar) {
+            return Error(BadCodings(line_no))
+        }
+        map.insert(mut bindings.index, string.from(row.sidecar), list.len(bindings.rows))
+        list.push(mut bindings.rows, take row)
+        list.push(mut bindings.used, false)
+        previous = take line
+    }
+    Ok(take bindings)
+}
+
+fn read_codings(root: Dir) -> Result[Bindings, BuildError] waits {
+    let empty = Bindings(rows: list.new(), index: map.new(), used: list.new())
+    match std.dir.stat(root, CODINGS_FILE) {
+        Ok(Stat(kind: File, ..)) => {},
+        Error(NotFound) => return Ok(take empty),
+        Ok(Stat(kind: Symlink, ..)) => return Error(AssetSymlink(string.from(CODINGS_FILE))),
+        Ok(_) => return Error(BadCodings(0)),
+        Error(
+            e,
+        ) => return Error(AssetRead(std.dir.WalkError(
+            path: string.from(CODINGS_FILE),
+            error: Io(e),
+        ))),
+    }
+    let mut raw: Bytes = list.new()
+    std.file.read(root, mut raw, CODINGS_FILE)
+        ?=> |e| AssetRead(std.dir.WalkError(path: string.from(CODINGS_FILE), error: e))
+    parse_codings(take raw)
+}
 
 fn entity_tag(digest: Inline[u8, 32]) -> String {
     let mut tag: Bytes = list.with_capacity(66)
@@ -175,11 +323,16 @@ fn is_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
     }
 }
 
+/// Adds the sidecar of `name` when one is on disk. It must have a binding row whose
+/// identity digest is the identity just hashed and whose sidecar digest is the
+/// sidecar's own, so a sidecar left from other bytes is refused instead of served.
 fn add_sidecar(
     root: Dir,
     name: String,
+    identity: Representation,
     suffix: String,
     coding: Coding,
+    mut bindings: Bindings,
     mut formats: List[Representation],
 ) -> Result[(), BuildError] waits {
     let mut sidecar = string.from(name)
@@ -188,6 +341,14 @@ fn add_sidecar(
         Ok(Stat(kind: File, ..)) => {
             let encoded = disk_representation(root, sidecar, coding, STARTUP_BLOCK)
                 ?=> |e| AssetRead(std.dir.WalkError(path: string.from(sidecar), error: Io(e)))
+            let Some(row) = option.copied(map.get(bindings.index, sidecar)) else {
+                return Error(StaleSidecar(take sidecar))
+            }
+            let bound = bindings.rows[row]
+            if bound.identity_tag != identity.etag || bound.sidecar_tag != encoded.etag {
+                return Error(StaleSidecar(take sidecar))
+            }
+            let _ = list.set(mut bindings.used, row, true)
             list.push(mut formats, take encoded)
         },
         Error(NotFound) => {},
@@ -220,15 +381,21 @@ fn root_index(paths: Map[List[String], (u64, bool)], name: String) -> Option[u64
 
 /// Indexes an immutable release directory at the given decoded URL path segments.
 /// An empty mount places the files at the root. Optional .gz and .br siblings supply
-/// compressed representations. Files are hashed at startup and streamed on demand.
+/// compressed representations; each must be bound to its identity by a row of the
+/// root `.hirsel-codings` file, and every row must name a sidecar on disk. That file
+/// is never indexed. Files are hashed at startup and streamed on demand.
 /// A file whose size or modification time changed is hashed again for the response.
 pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, BuildError] waits {
     let root = host.read_only(directory)
+    let mut bindings = read_codings(root)?
     let mut walk = std.dir.walk(root, None)
     let mut entries: List[Entry] = list.new()
     let mut paths: Map[List[String], (u64, bool)] = map.new()
     while let Some(take file_entry) = std.dir.next(mut walk) ?=> AssetRead {
         let std.dir.Entry(name: take name, kind) = take file_entry
+        if name == CODINGS_FILE {
+            continue
+        }
         match kind {
             Symlink => return Error(AssetSymlink(take name)),
             File => {},
@@ -259,8 +426,8 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
         let (take media_type, compress) = file_type(name)
         let mut formats: List[Representation] = list.with_capacity(3)
         if compress {
-            add_sidecar(root, name, ".gz", Gzip, mut formats)?
-            add_sidecar(root, name, ".br", Brotli, mut formats)?
+            add_sidecar(root, name, identity, ".gz", Gzip, mut bindings, mut formats)?
+            add_sidecar(root, name, identity, ".br", Brotli, mut bindings, mut formats)?
         }
         list.push(mut formats, take identity)
         list.push(
@@ -272,6 +439,11 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
                 formats: take formats,
             ),
         )
+    }
+    for i in 0u64 .. list.len(bindings.rows) {
+        if !bindings.used[i] {
+            return Error(StaleSidecar(string.from(bindings.rows[i].sidecar)))
+        }
     }
     let index_html = root_index(paths, "index.html")
     let spa_html = root_index(paths, "200.html")
@@ -301,48 +473,198 @@ fn name_kind(item: Entry, requested: List[String]) -> u8 noalloc {
     }
 }
 
-fn qualities(req: std.http.Request) -> std.http1.EncodingWeights {
-    let mut q = std.http1.encoding_weights()
+// --- Accept-Encoding negotiation -------------------------------------------------
+// This block is the `std.http1` Step 1A contract (`EncodingWeights` with `zstd`,
+// `ContentCoding`, `Codings`, `codings`, `accept_encoding`, `negotiate`), kept private
+// until that release is the package floor. Step 2 deletes the block and calls the std
+// functions of the same names. Oracle: RFC 9110 §12.5.3 and §8.4.1.3.
+
+/// Quality weights in thousandths, one per coding and the wildcard.
+type EncodingWeights {
+    identity: Option[u16],
+    gzip: Option[u16],
+    zstd: Option[u16],
+    brotli: Option[u16],
+    wildcard: Option[u16]
+}
+
+type ContentCoding: key = Identity | Gzip | Zstd | Brotli
+
+/// The set of codings a responder can produce.
+type Codings: key {
+    bits: u8
+}
+
+fn coding_bit(c: ContentCoding) -> u8 noalloc {
+    match c {
+        Identity => 1u8,
+        Gzip => 2u8,
+        Zstd => 4u8,
+        Brotli => 8u8,
+    }
+}
+
+fn content_coding(c: Coding) -> ContentCoding noalloc {
+    match c {
+        Identity => Identity,
+        Gzip => Gzip,
+        Brotli => Brotli,
+    }
+}
+
+fn offers(available: Codings, c: ContentCoding) -> bool noalloc {
+    (available.bits & coding_bit(c)) != 0u8
+}
+
+fn weight(parameter: Bytes) -> Option[u16] noalloc {
+    let p = std.http1.trim_ows(parameter)
+    let n = list.len(p)
+    if n < 3
+        || n > 7
+        || (p[0] != b'q' && p[0] != b'Q')
+        || p[1] != b'='
+        || (p[2] != b'0' && p[2] != b'1') {
+        return None
+    }
+    let whole = p[2] == b'1'
+    let mut value: u16 = if whole {
+        1000
+    } else {
+        0
+    }
+    if n == 3 {
+        return Some(value)
+    }
+    if p[3] != b'.' {
+        return None
+    }
+    let mut factor: u16 = 100
+    for i in 4 .. n {
+        let digit = p[i]
+        if !int.is_ascii_digit(digit) || whole && digit != b'0' {
+            return None
+        }
+        let d: u16 = int.widen(digit - b'0')
+        value += factor * d
+        factor /= 10
+    }
+    Some(value)
+}
+
+fn higher(current: Option[u16], proposed: u16) -> Option[u16] noalloc {
+    match current {
+        Some(existing) => Some(order.max(existing, proposed)),
+        None => Some(proposed),
+    }
+}
+
+/// Accumulates one Accept-Encoding field. Codings compare case-insensitively,
+/// `x-gzip` counts as `gzip`, a repeated coding keeps its greatest weight, and a
+/// member with an invalid weight is dropped.
+fn accept_encoding(mut q: EncodingWeights, raw: Bytes) noalloc {
+    let n = list.len(raw)
+    let mut from: u64 = 0
+    while from < n {
+        let mut end = from
+        while end < n && raw[end] != b',' {
+            end += 1
+        }
+        let mut semicolon = from
+        while semicolon < end && raw[semicolon] != b';' {
+            semicolon += 1
+        }
+        let coding = std.http1.trim_ows(list.slice(raw, from, semicolon))
+        let item = if semicolon == end {
+            Some(1000u16)
+        } else {
+            weight(list.slice(raw, semicolon + 1, end))
+        }
+        if let Some(amount) = item {
+            if coding == string.as_bytes("*") {
+                q.wildcard = higher(q.wildcard, amount)
+            } else if std.http1.equal_ascii(coding, string.as_bytes("br")) {
+                q.brotli = higher(q.brotli, amount)
+            } else if std.http1.equal_ascii(coding, string.as_bytes("zstd")) {
+                q.zstd = higher(q.zstd, amount)
+            } else if std.http1.equal_ascii(coding, string.as_bytes("gzip"))
+                || std.http1.equal_ascii(coding, string.as_bytes("x-gzip")) {
+                q.gzip = higher(q.gzip, amount)
+            } else if std.http1.equal_ascii(coding, string.as_bytes("identity")) {
+                q.identity = higher(q.identity, amount)
+            }
+        }
+        from = end + 1
+    }
+}
+
+/// The coding to send: the highest positive weight among `available`, ties broken
+/// `br > zstd > gzip > identity`. A listed coding uses its own weight and `*` weighs
+/// every unlisted coding. Unlisted identity without `*` stays acceptable (§12.5.3) at
+/// the lowest weight, 1, so it loses to any listed coding and a missing or empty
+/// Accept-Encoding selects it. None when nothing is acceptable.
+fn negotiate(q: EncodingWeights, available: Codings) -> Option[ContentCoding] noalloc {
+    let any = option.unwrap_or(q.wildcard, 0u16)
+    let mut best: Option[ContentCoding] = None
+    let mut highest: u16 = 0
+    let brotli = option.unwrap_or(q.brotli, any)
+    if offers(available, Brotli) && brotli > highest {
+        best = Some(Brotli)
+        highest = brotli
+    }
+    let zstd = option.unwrap_or(q.zstd, any)
+    if offers(available, Zstd) && zstd > highest {
+        best = Some(Zstd)
+        highest = zstd
+    }
+    let gzip = option.unwrap_or(q.gzip, any)
+    if offers(available, Gzip) && gzip > highest {
+        best = Some(Gzip)
+        highest = gzip
+    }
+    let identity = option.unwrap_or(q.identity, option.unwrap_or(q.wildcard, 1u16))
+    if offers(available, Identity) && identity > highest {
+        best = Some(Identity)
+    }
+    best
+}
+// --- end of the Step 1A mirror ----------------------------------------------------
+
+fn qualities(req: std.http.Request) -> EncodingWeights {
+    let mut q = EncodingWeights(
+        identity: None,
+        gzip: None,
+        zstd: None,
+        brotli: None,
+        wildcard: None,
+    )
     let name = string.as_bytes("Accept-Encoding")
     let mut i: u64 = 0
     while let Some(raw) = std.http.field_at(req, name, i) {
-        std.http1.accept_encoding(mut q, raw)
+        accept_encoding(mut q, raw)
         i += 1
     }
     q
 }
 
-fn assigned(q: Option[u16], fallback: u16) -> u16 {
-    match q {
-        Some(value) => value,
-        None => fallback,
+fn available(item: Entry) -> Codings noalloc {
+    let mut bits = 0u8
+    for i in 0u64 .. list.len(item.formats) {
+        bits = bits | coding_bit(content_coding(item.formats[i].coding))
     }
+    Codings(bits)
 }
 
-fn quality(q: std.http1.EncodingWeights, coding: Coding) -> (u16, u8) {
-    let any = assigned(q.wildcard, 0)
-    match coding {
-        Identity => (assigned(q.identity, assigned(q.wildcard, 1)), 0u8),
-        Gzip => (assigned(q.gzip, any), 1u8),
-        Brotli => (assigned(q.brotli, any), 2u8),
-    }
-}
-
-fn choose(item: Entry, q: std.http1.EncodingWeights) -> Option[View[Representation]] in item {
-    let n = list.len(item.formats)
-    let mut best = n
-    let mut highest: u16 = 0
-    let mut priority: u8 = 0
-    for i in 0u64 .. n {
-        let (value, prefer) = quality(q, item.formats[i].coding)
-        if value > highest || value != 0 && value == highest && prefer > priority {
-            best = i
-            highest = value
-            priority = prefer
+fn format_of(item: Entry, coding: ContentCoding) -> Option[View[Representation]] in item noalloc {
+    for i in 0u64 .. list.len(item.formats) {
+        if content_coding(item.formats[i].coding) == coding {
+            return list.get(item.formats, i)
         }
     }
-    list.get(item.formats, best)
+    None
 }
+
+/// Identity only: the representation left when every sidecar is invalid.
+const IDENTITY_ONLY: Codings = Codings(bits: 1)
 
 fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
     let input = std.http1.trim_ows(raw)
@@ -480,22 +802,61 @@ fn payload(
     }
 }
 
+fn not_acceptable() -> Result[std.http.Response, std.http.HandlerError] {
+    let mut unavailable = std.http.response(406, list.new(), false)?
+    field(mut unavailable, "Vary", "Accept-Encoding")?
+    Ok(take unavailable)
+}
+
+/// Serves the identity alone: every sidecar of the entry is invalid for this request.
+fn identity_reply(
+    req: std.http.Request,
+    item: Entry,
+    q: EncodingWeights,
+    identity: Representation,
+    immutable: bool,
+) -> Result[std.http.Response, std.http.HandlerError] {
+    if negotiate(q, IDENTITY_ONLY) == None {
+        return not_acceptable()
+    }
+    version_reply(req, item, identity, immutable)
+}
+
+/// Chooses the representation before any conditional or range is evaluated. Every
+/// sidecar is bound to the identity version that was hashed, so the identity is
+/// checked on every request whatever was selected, and a selected sidecar is checked
+/// as well. A changed identity invalidates the sidecars: the original name renegotiates
+/// over the current identity alone and the fingerprinted name of the old version is
+/// 404. A changed or missing sidecar falls back to the unchanged identity.
 fn file_reply(
     req: std.http.Request,
     item: Entry,
     immutable: bool,
 ) -> Result[std.http.Response, std.http.HandlerError] waits {
-    let Some(indexed) = choose(item, qualities(req)) else {
-        let mut unavailable = std.http.response(406, list.new(), false)?
-        field(mut unavailable, "Vary", "Accept-Encoding")?
-        return Ok(take unavailable)
+    let q = qualities(req)
+    if let Some(indexed) = format_of(item, Identity) {
+        match version_now(indexed) {
+            Ok(None) => {},
+            // A fingerprinted name belongs to the hashed version only.
+            Ok(Some(_)) if immutable => return std.http.response(404, list.new(), false),
+            Ok(Some(fresh)) => return identity_reply(req, item, q, fresh, false),
+            Error(NotFound) => return std.http.response(404, list.new(), false),
+            Error(_) => fail("asset could not be read for its response"),
+        }
     }
-    match version_now(indexed) {
-        Ok(None) => version_reply(req, item, indexed, immutable),
-        // A fingerprinted name belongs to the hashed version only.
-        Ok(Some(_)) if immutable => std.http.response(404, list.new(), false),
-        Ok(Some(fresh)) => version_reply(req, item, fresh, false),
-        Error(NotFound) => std.http.response(404, list.new(), false),
+    let Some(coding) = negotiate(q, available(item)) else {
+        return not_acceptable()
+    }
+    let selected = option.unwrap(format_of(item, coding))
+    if coding == Identity {
+        return version_reply(req, item, selected, immutable)
+    }
+    match version_now(selected) {
+        Ok(None) => version_reply(req, item, selected, immutable),
+        Ok(Some(_)) | Error(NotFound) => match format_of(item, Identity) {
+            Some(identity) => identity_reply(req, item, q, identity, immutable),
+            None => not_acceptable(),
+        },
         Error(_) => fail("asset could not be read for its response"),
     }
 }

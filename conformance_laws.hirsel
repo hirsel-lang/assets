@@ -20,6 +20,7 @@ fn conformance_ranges_and_if_range(
     let mut big_gz: Bytes = list.new()
     std.flate.encode(mut big_gz, Gzip, big_css, option.unwrap(std.flate.checked_level(6)))
     result.unwrap(std.file.write(d, "app.css.gz", big_gz))
+    bind(d, [("gzip", "app.css")])
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 65536)
     let a = running.address
     // Fetch exact strong ETag of alpha.txt.
@@ -229,54 +230,46 @@ fn conformance_conditional_etag_and_negotiation(
         || list.len(body(inm_wins)) != 0 {
         fail("If-None-Match conditional evaluation disagreed with RFC 9110 / Go / tower-http")
     }
-    // 2. Accept-Encoding negotiation: br preferred over gzip on equal q, explicit q weights win
-    // over unlisted identity fallback and wildcard q (RFC 9110 §12.5.3), and identity;q=0 / *;q=0
-    // returns 406 Not Acceptable with Vary: Accept-Encoding.
-    let pref_br = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: gzip, br\r\n")
-    let pref_gz = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: gzip;q=0.9, br;q=0.5\r\n")
-    let pref_gz_wild = exchange(
-        n,
-        c,
-        a,
-        "GET",
-        "/doc.txt",
-        "Accept-Encoding: gzip;q=0.5, *;q=0.2\r\n",
-    )
-    let pref_id = exchange(
-        n,
-        c,
-        a,
-        "GET",
-        "/doc.txt",
-        "Accept-Encoding: gzip;q=0.4, br;q=0.4, identity;q=0.8\r\n",
-    )
-    let pref_id_override = exchange(
-        n,
-        c,
-        a,
-        "GET",
-        "/doc.txt",
-        "Accept-Encoding: *;q=0, identity;q=0.5\r\n",
-    )
-    let not_acc = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: *;q=0\r\n")
-    let not_acc_id = exchange(n, c, a, "GET", "/doc.txt", "Accept-Encoding: identity;q=0\r\n")
-    finish(take running)
-    if status(pref_br) != 200
-        || !field_is(pref_br, "Content-Encoding", "br")
-        || status(pref_gz) != 200
-        || !field_is(pref_gz, "Content-Encoding", "gzip")
-        || status(pref_gz_wild) != 200
-        || !field_is(pref_gz_wild, "Content-Encoding", "gzip")
-        || status(pref_id) != 200
-        || !field_is(pref_id, "Content-Encoding", "")
-        || status(pref_id_override) != 200
-        || !field_is(pref_id_override, "Content-Encoding", "")
-        || status(not_acc) != 406
-        || !field_is(not_acc, "Vary", "Accept-Encoding")
-        || status(not_acc_id) != 406
-        || !field_is(not_acc_id, "Vary", "Accept-Encoding") {
-        fail("Accept-Encoding negotiation or 406 refusal disagreed with RFC 9110 §12.5.3")
+    // 2. Accept-Encoding negotiation over {identity, gzip, br} (RFC 9110 §12.5.3, §8.4.1.3).
+    // The highest positive q wins and ties go br > gzip > identity. A listed coding uses its
+    // own q, `*` weighs every unlisted coding, and unlisted identity weighs 1, so a missing
+    // or empty field selects identity. `x-gzip` is gzip, names ignore case, a repeated coding
+    // keeps its greatest q, and an invalid q drops its member. When nothing is acceptable
+    // the reply is 406. Every reply carries Vary: Accept-Encoding. "" in the coding column
+    // means identity; a 406 carries no Content-Encoding.
+    let cases: List[
+        (String, u16, String),
+    ] = [
+        ("", 200, ""),
+        ("Accept-Encoding: \r\n", 200, ""),
+        ("Accept-Encoding: gzip, br\r\n", 200, "br"),
+        ("Accept-Encoding: gzip;q=0.9, br;q=0.5\r\n", 200, "gzip"),
+        ("Accept-Encoding: br;q=0.5, gzip\r\n", 200, "gzip"),
+        ("Accept-Encoding: gzip;q=0.5, *;q=0.2\r\n", 200, "gzip"),
+        ("Accept-Encoding: gzip;q=0.4, br;q=0.4, identity;q=0.8\r\n", 200, ""),
+        ("Accept-Encoding: *\r\n", 200, "br"),
+        ("Accept-Encoding: br;q=0, *\r\n", 200, "gzip"),
+        ("Accept-Encoding: gzip;q=0, br;q=0, *\r\n", 200, ""),
+        ("Accept-Encoding: *;q=0, identity;q=0.5\r\n", 200, ""),
+        ("Accept-Encoding: X-GZIP\r\n", 200, "gzip"),
+        ("Accept-Encoding: BR;Q=0.5\r\n", 200, "br"),
+        ("Accept-Encoding: gzip;q=0.2, br;q=0.5\r\nAccept-Encoding: gzip;q=0.9\r\n", 200, "gzip"),
+        ("Accept-Encoding: gzip;q=1.1\r\n", 200, ""),
+        ("Accept-Encoding: zstd\r\n", 200, ""),
+        ("Accept-Encoding: *;q=0\r\n", 406, ""),
+        ("Accept-Encoding: identity;q=0\r\n", 406, ""),
+        ("Accept-Encoding: zstd, identity;q=0\r\n", 406, ""),
+    ]
+    for (fields, expected, coding) in cases {
+        let r = exchange(n, c, a, "GET", "/doc.txt", fields)
+        holds(
+            status(r) == expected
+                && field_is(r, "Content-Encoding", coding)
+                && field_is(r, "Vary", "Accept-Encoding"),
+            string.from(fields),
+        )?
     }
+    finish(take running)
     Ok(())
 }
 

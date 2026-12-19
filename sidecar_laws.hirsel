@@ -1,0 +1,477 @@
+// Laws for precompressed sidecars and their binding file. Oracles: the bytes Brotli
+// 1.2.1 (quality 11, window 22) and zlib 1.3 (gzip level 9) produce for APP_TEXT; the SHA-256 of those bytes as each
+// representation's ETag; RFC 9110 §8.8, §12.5.3, §13 and §14 for the reply semantics;
+// std.flate as an independent gzip decoder.
+
+fn hex_digest(data: Bytes) -> String {
+    let mut hash = sha256.start()
+    sha256.add(mut hash, data, 0, list.len(data))
+    let digest = sha256.finish(hash)
+    let mut out: Bytes = list.with_capacity(64)
+    std.hex.append_from(
+        mut out,
+        32,
+        scoped fn(i: u64) -> u8 {
+            digest[i]
+        },
+    )
+    result.unwrap(string.from_utf8(take out))
+}
+
+/// Writes the binding file for (coding, identity path) rows from the bytes on disk.
+/// Rows must already be in bytewise order.
+fn bind(d: Dir, rows: List[(String, String)]) waits {
+    let mut text = string.from("hirsel-codings 1\n")
+    for (coding, name) in rows {
+        let mut identity: Bytes = list.new()
+        result.unwrap(std.file.read(d, mut identity, name))
+        let mut sidecar_name = string.from(name)
+        string.push(
+            mut sidecar_name,
+            if coding == "br" {
+                ".br"
+            } else {
+                ".gz"
+            },
+        )
+        let mut sidecar: Bytes = list.new()
+        result.unwrap(std.file.read(d, mut sidecar, sidecar_name))
+        string.push(mut text, coding)
+        string.push(mut text, " ")
+        string.push(mut text, hex_digest(identity))
+        string.push(mut text, " ")
+        string.push(mut text, hex_digest(sidecar))
+        string.push(mut text, " ")
+        string.push(mut text, name)
+        string.push(mut text, "\n")
+    }
+    result.unwrap(std.file.write(d, ".hirsel-codings", string.as_bytes(text)))
+}
+
+fn app_text() -> Bytes {
+    let mut text: Bytes = list.with_capacity(624)
+    for _ in 0u64 .. 48 {
+        list.extend(mut text, b"hello assets\n")
+    }
+    take text
+}
+
+fn app_gzip() -> Bytes {
+    [
+        31,
+        139,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        255,
+        203,
+        72,
+        205,
+        201,
+        201,
+        87,
+        72,
+        44,
+        46,
+        78,
+        45,
+        41,
+        230,
+        202,
+        24,
+        229,
+        140,
+        114,
+        104,
+        203,
+        1,
+        0,
+        216,
+        14,
+        3,
+        249,
+        112,
+        2,
+        0,
+        0,
+    ]
+}
+
+fn app_brotli() -> Bytes {
+    [
+        27,
+        111,
+        2,
+        248,
+        5,
+        156,
+        99,
+        221,
+        146,
+        204,
+        245,
+        65,
+        120,
+        16,
+        30,
+        246,
+        40,
+        48,
+        26,
+        184,
+        195,
+        166,
+        61,
+        15,
+        228,
+        17,
+    ]
+}
+
+const APP_CODINGS: String =
+    "hirsel-codings 1\nbr 415980ba1b656a5c6b3ebb539c776d60481ceba7f27c8d7d8a968ec201d75984 1f20453b8e8138c4425d4f68e91d6c88f64f6e7b66c3848b780379d27e9accbd app.js\ngzip 415980ba1b656a5c6b3ebb539c776d60481ceba7f27c8d7d8a968ec201d75984 057c868f605da0af4b82abe6f853cd0a32d0196e8b2cfcb25f5515ae7efad9d7 app.js\n"
+
+const APP_TAG: String = "\"415980ba1b656a5c6b3ebb539c776d60481ceba7f27c8d7d8a968ec201d75984\""
+
+const APP_BR_TAG: String = "\"1f20453b8e8138c4425d4f68e91d6c88f64f6e7b66c3848b780379d27e9accbd\""
+
+const APP_GZ_TAG: String = "\"057c868f605da0af4b82abe6f853cd0a32d0196e8b2cfcb25f5515ae7efad9d7\""
+
+const APP_URL: String = "/app-415980ba.js"
+
+const IMMUTABLE: String = "public, max-age=31536000, immutable"
+
+/// The producer's tree for APP_TEXT: identity, both sidecars and the binding file.
+fn write_app(d: Dir) waits {
+    result.unwrap(std.file.write(d, "app.js", app_text()))
+    result.unwrap(std.file.write(d, "app.js.gz", app_gzip()))
+    result.unwrap(std.file.write(d, "app.js.br", app_brotli()))
+    result.unwrap(std.file.write(d, ".hirsel-codings", string.as_bytes(APP_CODINGS)))
+}
+
+fn with_tag(prefix: String, tag: String, rest: String) -> String {
+    let mut s = string.from(prefix)
+    string.push(mut s, tag)
+    string.push(mut s, rest)
+    take s
+}
+
+/// One case: request fields, then the expected status, ETag, Content-Encoding,
+/// Content-Range and body ("" for an absent field).
+type Case {
+    fields: String,
+    status: u16,
+    tag: String,
+    coding: String,
+    range: String,
+    payload: Bytes,
+}
+
+/// The producer's tree is accepted by `from_dir` (its digests are the SHA-256 Hirsel
+/// computes), and each representation is negotiated first and then validated and
+/// ranged on its own bytes: its own quoted SHA-256 as the ETag, weak If-None-Match,
+/// strong If-Range, Content-Range and 416 over the encoded length, and Vary on every
+/// reply. The binding file and the sidecar names are never served.
+@test
+fn producer_sidecars_round_trip(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "producer-sidecars-round-trip-")
+    write_app(d)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let a = running.address
+    let br = app_brotli()
+    let ae = "Accept-Encoding: gzip, br\r\n"
+    let cases: List[
+        Case,
+    ] = [
+        Case(
+            fields: string.from(ae),
+            status: 200,
+            tag: APP_BR_TAG,
+            coding: "br",
+            range: "",
+            payload: clone(br),
+        ),
+        Case(
+            fields: with_tag("Accept-Encoding: gzip, br\r\nIf-None-Match: W/", APP_BR_TAG, "\r\n"),
+            status: 304,
+            tag: APP_BR_TAG,
+            coding: "br",
+            range: "",
+            payload: b"",
+        ),
+        // The identity's validator does not validate the br representation.
+        Case(
+            fields: with_tag("Accept-Encoding: gzip, br\r\nIf-None-Match: ", APP_TAG, "\r\n"),
+            status: 200,
+            tag: APP_BR_TAG,
+            coding: "br",
+            range: "",
+            payload: clone(br),
+        ),
+        Case(
+            fields: with_tag("Accept-Encoding: identity\r\nIf-None-Match: ", APP_TAG, "\r\n"),
+            status: 304,
+            tag: APP_TAG,
+            coding: "",
+            range: "",
+            payload: b"",
+        ),
+        Case(
+            fields: string.from("Accept-Encoding: gzip, br\r\nRange: bytes=0-3\r\n"),
+            status: 206,
+            tag: APP_BR_TAG,
+            coding: "br",
+            range: "bytes 0-3/26",
+            payload: std.http.copy_bytes(list.slice(br, 0, 4)),
+        ),
+        Case(
+            fields: with_tag(
+                "Accept-Encoding: gzip, br\r\nRange: bytes=20-\r\nIf-Range: ",
+                APP_BR_TAG,
+                "\r\n",
+            ),
+            status: 206,
+            tag: APP_BR_TAG,
+            coding: "br",
+            range: "bytes 20-25/26",
+            payload: std.http.copy_bytes(list.slice(br, 20, 26)),
+        ),
+        Case(
+            fields: with_tag(
+                "Accept-Encoding: gzip, br\r\nRange: bytes=0-3\r\nIf-Range: ",
+                APP_TAG,
+                "\r\n",
+            ),
+            status: 200,
+            tag: APP_BR_TAG,
+            coding: "br",
+            range: "",
+            payload: clone(br),
+        ),
+        Case(
+            fields: with_tag(
+                "Accept-Encoding: gzip, br\r\nRange: bytes=0-3\r\nIf-Range: W/",
+                APP_BR_TAG,
+                "\r\n",
+            ),
+            status: 200,
+            tag: APP_BR_TAG,
+            coding: "br",
+            range: "",
+            payload: clone(br),
+        ),
+        // 26 bytes of br end at 25, although the identity has 624.
+        Case(
+            fields: string.from("Accept-Encoding: br\r\nRange: bytes=26-\r\n"),
+            status: 416,
+            tag: "",
+            coding: "",
+            range: "bytes */26",
+            payload: b"",
+        ),
+        Case(
+            fields: string.from("Accept-Encoding: identity\r\nRange: bytes=600-\r\n"),
+            status: 206,
+            tag: APP_TAG,
+            coding: "",
+            range: "bytes 600-623/624",
+            payload: std.http.copy_bytes(list.slice(app_text(), 600, 624)),
+        ),
+        Case(
+            fields: string.from("Accept-Encoding: br;q=0, gzip;q=0, identity;q=0\r\n"),
+            status: 406,
+            tag: "",
+            coding: "",
+            range: "",
+            payload: b"",
+        ),
+    ]
+    for case in cases {
+        let r = exchange(n, c, a, "GET", APP_URL, case.fields)
+        holds(
+            status(r) == case.status
+                && field_is(r, "ETag", case.tag)
+                && field_is(r, "Content-Encoding", case.coding)
+                && field_is(r, "Content-Range", case.range)
+                && field_is(r, "Vary", "Accept-Encoding")
+                && body(r) == case.payload
+                && (
+                    case.status == 406
+                        || case.status == 416
+                        || field_is(r, "Cache-Control", IMMUTABLE)
+                ),
+            string.from(case.fields),
+        )?
+    }
+    let gz = exchange(n, c, a, "GET", "/app.js", "Accept-Encoding: gzip\r\n")
+    let mut decoded: Bytes = list.new()
+    result.unwrap(std.flate.decode(mut decoded, Gzip, body(gz), 624))
+    holds(
+        status(gz) == 200
+            && field_is(gz, "Content-Encoding", "gzip")
+            && field_is(gz, "ETag", APP_GZ_TAG)
+            && field_is(gz, "Content-Length", "40")
+            && field_is(gz, "Cache-Control", "no-cache")
+            && decoded == app_text(),
+        "the gzip sidecar did not decode to the identity bytes",
+    )?
+    let head = exchange(n, c, a, "HEAD", "/app.js", "Accept-Encoding: br\r\n")
+    holds(
+        status(head) == 200
+            && field_is(head, "Content-Length", "26")
+            && field_is(head, "ETag", APP_BR_TAG)
+            && body(head) == b"",
+        "HEAD did not describe the selected representation",
+    )?
+    // The binding file is not indexed, so neither its name nor a fingerprint of it resolves.
+    let mut codings_alias = string.from("/.hirsel-codings-")
+    string.push(mut codings_alias, string.slice(hex_digest(string.as_bytes(APP_CODINGS)), 0, 8))
+    for path in ["/app.js.br", "/app.js.gz", "/.hirsel-codings", codings_alias] {
+        holds(status(exchange(n, c, a, "GET", path, "")) == 404, string.from(path))?
+    }
+    finish(take running)
+    Ok(())
+}
+
+fn refused(d: Dir, expected: assets.BuildError) -> bool waits {
+    let Error(got) = assets.from_dir(d, list.new()) else {
+        return false
+    }
+    match got {
+        StaleSidecar(path) => match expected {
+            StaleSidecar(want) => path == want,
+            _ => false,
+        },
+        BadCodings(line) => match expected {
+            BadCodings(want) => line == want,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// APP_CODINGS with the first occurrence of old replaced by new.
+fn codings_with(old: String, new: String) -> Bytes {
+    let text = APP_CODINGS
+    let at = option.unwrap(string.find(text, 0, old))
+    let mut out = string.from(string.slice(text, 0, at))
+    string.push(mut out, new)
+    string.push(mut out, string.slice(text, at + string.byte_len(old), string.byte_len(text)))
+    std.http.copy_bytes(string.as_bytes(out))
+}
+
+/// Bug: a `.gz`/`.br` left beside an identity from an earlier build was served as the
+/// coding of the new bytes. `from_dir` refuses every sidecar that is not bound to the
+/// identity and sidecar bytes on disk, every row whose sidecar is absent, and every
+/// non-canonical binding file, naming the sidecar or the 1-based line.
+@test
+fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
+    let d = scratch(root, "sidecar-binding-refusals-")
+    write_app(d)
+    let br_row =
+        "br 415980ba1b656a5c6b3ebb539c776d60481ceba7f27c8d7d8a968ec201d75984 1f20453b8e8138c4425d4f68e91d6c88f64f6e7b66c3848b780379d27e9accbd app.js\n"
+    let gz_row =
+        "gzip 415980ba1b656a5c6b3ebb539c776d60481ceba7f27c8d7d8a968ec201d75984 057c868f605da0af4b82abe6f853cd0a32d0196e8b2cfcb25f5515ae7efad9d7 app.js\n"
+    let mut swapped = string.from("hirsel-codings 1\n")
+    string.push(mut swapped, gz_row)
+    string.push(mut swapped, br_row)
+    let cases: List[(Bytes, assets.BuildError)] = [
+        // Another identity digest, then another sidecar digest, in the gzip row.
+        (codings_with("gzip 4159", "gzip 5159"), StaleSidecar("app.js.gz")),
+        (codings_with(" 057c", " 157c"), StaleSidecar("app.js.gz")),
+        (codings_with(gz_row, ""), StaleSidecar("app.js.gz")),
+        (codings_with(br_row, ""), StaleSidecar("app.js.br")),
+        (codings_with("hirsel-codings 1", "hirsel-codings 2"), BadCodings(1)),
+        (codings_with("1f20453b", "1F20453B"), BadCodings(2)),
+        (codings_with("br 4159", "br  4159"), BadCodings(2)),
+        (codings_with("app.js\ngzip", "app.js\r\ngzip"), BadCodings(2)),
+        (codings_with(gz_row, br_row), BadCodings(3)),
+        (std.http.copy_bytes(string.as_bytes(swapped)), BadCodings(3)),
+        (
+            std
+                .http
+                .copy_bytes(list.slice(
+                string.as_bytes(APP_CODINGS),
+                0,
+                string.byte_len(APP_CODINGS) - 1,
+            )),
+            BadCodings(0),
+        ),
+    ]
+    for (text, expected) in cases {
+        result.unwrap(std.file.write(d, ".hirsel-codings", text))
+        holds(refused(d, expected), result.unwrap(string.from_utf8(std.http.copy_bytes(text))))?
+    }
+    result.unwrap(std.file.remove(d, ".hirsel-codings"))
+    holds(refused(d, StaleSidecar("app.js.gz")), "a sidecar without a binding file was accepted")?
+    result.unwrap(std.file.write(d, ".hirsel-codings", string.as_bytes(APP_CODINGS)))
+    result.unwrap(std.file.remove(d, "app.js.br"))
+    holds(refused(d, StaleSidecar("app.js.br")), "a row without its sidecar was accepted")?
+    Ok(())
+}
+
+/// Bug: only the selected representation was compared with its hashed version, so after
+/// the identity changed, a br client kept receiving the br bytes of the old identity
+/// under the old fingerprint. Every sidecar belongs to the identity version it was bound
+/// to: a changed sidecar falls back to identity, a changed identity serves its current
+/// bytes as identity only (406 when the client refuses identity) and retires the old
+/// fingerprint.
+@test
+fn sidecar_drift(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "sidecar-drift-")
+    write_app(d)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let a = running.address
+    let ae = "Accept-Encoding: gzip, br\r\n"
+    result.unwrap(std.file.write(d, "app.js.br", b"\x0b\x02\x80other\x03"))
+    for url in ["/app.js", APP_URL] {
+        let r = exchange(n, c, a, "GET", url, ae)
+        holds(
+            status(r) == 200
+                && body(r) == app_text()
+                && field_is(r, "Content-Encoding", "")
+                && field_is(r, "ETag", APP_TAG)
+                && field_is(r, "Vary", "Accept-Encoding"),
+            "a changed br sidecar was served, or did not fall back to the identity",
+        )?
+    }
+    result.unwrap(std.file.remove(d, "app.js.gz"))
+    let no_gz = exchange(n, c, a, "GET", "/app.js", "Accept-Encoding: gzip\r\n")
+    holds(
+        status(no_gz) == 200
+            && body(no_gz) == app_text()
+            && field_is(no_gz, "Content-Encoding", ""),
+        "a removed gzip sidecar did not fall back to the identity",
+    )?
+    result.unwrap(std.file.write(d, "app.js.br", app_brotli()))
+    result.unwrap(std.file.write(d, "app.js", b"hello"))
+    let fresh = exchange(n, c, a, "GET", "/app.js", ae)
+    let retired = exchange(n, c, a, "GET", APP_URL, ae)
+    let refused_identity = exchange(
+        n,
+        c,
+        a,
+        "GET",
+        "/app.js",
+        "Accept-Encoding: br, identity;q=0\r\n",
+    )
+    finish(take running)
+    holds(
+        status(fresh) == 200
+            && body(fresh) == b"hello"
+            && field_is(fresh, "Content-Encoding", "")
+            && field_is(fresh, "ETag", IDENTITY_TAG)
+            && field_is(fresh, "Cache-Control", "no-cache")
+            && field_is(fresh, "Vary", "Accept-Encoding"),
+        "a changed identity was not served alone with its own bytes and ETag",
+    )?
+    holds(status(retired) == 404, "the fingerprint of the replaced identity still resolved")?
+    holds(
+        status(refused_identity) == 406 && field_is(refused_identity, "Vary", "Accept-Encoding"),
+        "a client refusing identity was sent a sidecar of other bytes",
+    )
+}
