@@ -84,7 +84,8 @@ fn site_headers(r: Reply, content_type: String, length: String) -> bool {
 }
 
 @test
-fn site_live_release_and_head(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn site_live_release_and_head(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "site-live-release-and-head-")
     result.unwrap(std.dir.create_dir(d, "web"))
     result.unwrap(std.file.write(d, "web/app.js", b"first build"))
     result.unwrap(std.file.write(d, "app.js", b"at root"))
@@ -138,7 +139,8 @@ fn site_live_release_and_head(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[
 }
 
 @test
-fn site_sdk_inventory(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn site_sdk_inventory(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "site-sdk-inventory-")
     result.unwrap(std.dir.create_dir(d, "sdk"))
     result.unwrap(std.dir.create_dir(d, "sdk/lib"))
     result.unwrap(std.dir.create_dir(d, "sdk/lib/nested"))

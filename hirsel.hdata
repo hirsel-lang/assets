@@ -12,8 +12,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/mime",
                 major: 1,
-                root: "sha256:3e59ece1992a408047e3cdfa240115f00eab82e0fad6c198a31a0aafb45ddac9",
-                locator: Registry("https://pkg.hirsel.ai"),
+                root: "sha256:421995cd1c07537742496b35e5548c9a2b9befda2bab314cf129f422a5a6a063",
+                locator: Store,
                 authority: [],
             ),
         ),

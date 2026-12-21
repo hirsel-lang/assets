@@ -2,6 +2,13 @@
 // the raw response. Oracles: RFC 9110 §8.8 (validators), §12.5.3 (Accept-Encoding) and
 // §14 (ranges), the SHA-256 of the fixture bytes (ETags and fingerprints), and the
 // contract in README.md. The gzip body is checked by decoding it with std.flate.
+/// A fresh directory under root, so laws never share fixture paths.
+pub fn scratch(root: Dir, prefix: String) -> Dir waits {
+    let mut name = string.with_capacity(string.byte_len(prefix) + 32)
+    string.push(mut name, prefix)
+    result.unwrap(host.mkdtemp(root, mut name))
+}
+
 fn holds(ok: bool, take why: String) -> Result[(), ()] {
     if !ok {
         fail(take why)
@@ -246,7 +253,8 @@ fn media_range(
 /// An oversized suffix covers all five bytes. An empty file has no byte at position 0.
 /// A gzip sibling is the gzip representation, and ranges apply to the encoded bytes.
 @test
-fn dir_ranges(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn dir_ranges(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "dir-ranges-")
     result.unwrap(std.dir.create_dir(d, "music"))
     result.unwrap(std.file.write(d, "music/demo.MP3", b"hello"))
     result.unwrap(std.file.write(d, "empty.mp3", b""))
@@ -365,7 +373,8 @@ fn patterned(size: u64, salt: u64) -> Bytes {
 /// ETag, within a 4096-byte handler budget, and the fingerprinted name of the hashed
 /// version must no longer resolve.
 @test
-fn dir_edit(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn dir_edit(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "dir-edit-")
     result.unwrap(std.dir.create_dir(d, "sdk"))
     let name = "sdk/entries.js"
     let url = "/sdk/entries.js"
@@ -437,7 +446,8 @@ fn replaced_mid_send(
 /// 9112 §8 treats a body shorter than Content-Length as incomplete. A complete
 /// body must match the version named by the head.
 @test
-fn edit_during_send(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn edit_during_send(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "edit-during-send-")
     result.unwrap(std.file.write(d, "same.bin", b"x"))
     result.unwrap(std.file.write(d, "grow.bin", b"x"))
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
@@ -636,7 +646,8 @@ fn patterned_body_is(r: Reply, first: u64, end: u64) -> bool {
 /// response and of an unaligned range is checked. Only the mount's URL subtree
 /// reaches directory-relative files.
 @test
-fn disk_budget_and_mount(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn disk_budget_and_mount(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "disk-budget-and-mount-")
     result.unwrap(std.file.write(d, "x", b"mounted"))
     result.unwrap(std.dir.create_dir(d, "other"))
     result.unwrap(std.file.write(d, "other/x", b"outside"))
@@ -687,7 +698,8 @@ fn shell_is(r: Reply, expected: Bytes) -> bool {
 }
 
 @test
-fn spa_fallback_and_status(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn spa_fallback_and_status(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "spa-fallback-and-status-")
     result.unwrap(std.file.write(d, "index.html", b"root"))
     result.unwrap(std.file.write(d, "200.html", b"hello"))
     result.unwrap(std.file.write(d, "help", b"exact match"))
@@ -757,7 +769,13 @@ fn spa_fallback_and_status(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(),
 }
 
 @test
-fn http_dir_asset_exact_path_index(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn http_dir_asset_exact_path_index(
+    root: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let d = scratch(root, "http-dir-asset-exact-path-index-")
     result.unwrap(std.dir.create_dir(d, "a"))
     result.unwrap(std.dir.create_dir(d, "b"))
     result.unwrap(std.file.write(d, "a/app.js", b"hello"))
@@ -799,7 +817,13 @@ fn http_dir_asset_exact_path_index(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
 }
 
 @test
-fn http_dir_asset_brotli_sidecars(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn http_dir_asset_brotli_sidecars(
+    root: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let d = scratch(root, "http-dir-asset-brotli-sidecars-")
     let gzip: Bytes = [
         31,
         139,

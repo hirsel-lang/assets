@@ -18,6 +18,13 @@ concurrency:
 
 jobs:
   laws:
-    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@bc18c7becac5a04de9eb28b0ba5f44f36de7d43b
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@11b0538f2a0a177f1e6dff9fa81c74cca3e28200
     with:
-      allow: '{".":"Dir,Stderr"}'
+      tests: |
+        . --grant Clock --grant Tasks --grant Fs --grant Net
+      package-store: vendor
+      required: |
+        hirsel.ai/assets@1/laws/conformance_ranges_and_if_range
+        hirsel.ai/assets@1/laws/conformance_path_traversal_canonicalization_and_symlinks
+        hirsel.ai/assets@1/laws/conformance_conditional_etag_and_negotiation
+      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 13}'

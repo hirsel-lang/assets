@@ -5,7 +5,13 @@
 // zero-listing directories, symlink refusal, dot-segment rejection), the Hirsel-is-better
 // refusal is documented and asserted explicitly.
 @test
-fn conformance_ranges_and_if_range(d: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn conformance_ranges_and_if_range(
+    root: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let d = scratch(root, "conformance-ranges-and-if-range-")
     result.unwrap(std.file.write(d, "alpha.txt", b"0123456789"))
     result.unwrap(std.file.write(d, "empty.txt", b""))
     let mut big_css: Bytes = list.new()
@@ -276,11 +282,12 @@ fn conformance_conditional_etag_and_negotiation(
 
 @test
 fn conformance_path_traversal_canonicalization_and_symlinks(
-    d: Dir,
+    root: Dir,
     n: Net,
     c: Clock,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
+    let d = scratch(root, "conformance-path-traversal-canonicalization-and-symlinks-")
     // Layout: secret file sits beside the public subdir; assets root is `public`.
     result.unwrap(std.file.write(d, "secret.txt", b"TOP-SECRET"))
     result.unwrap(std.dir.create_dir(d, "public"))
