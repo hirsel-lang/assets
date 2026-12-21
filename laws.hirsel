@@ -2,9 +2,11 @@
 // the raw response. Oracles: RFC 9110 §8.8 (validators), §12.5.3 (Accept-Encoding) and
 // §14 (ranges), the SHA-256 of the fixture bytes (ETags and fingerprints), and the
 // contract in README.md. The gzip body is checked by decoding it with std.flate.
-/// A fresh directory under root, so laws never share fixture paths.
+/// A fresh directory under root, so laws never share fixture paths. The `.law-`
+/// prefix keeps the directories out of version control (see .gitignore).
 pub fn scratch(root: Dir, prefix: String) -> Dir waits {
-    let mut name = string.with_capacity(string.byte_len(prefix) + 32)
+    let mut name = string.with_capacity(string.byte_len(prefix) + 40)
+    string.push(mut name, ".law-")
     string.push(mut name, prefix)
     result.unwrap(host.mkdtemp(root, mut name))
 }
