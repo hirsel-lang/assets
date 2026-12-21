@@ -337,17 +337,17 @@ fn producer_sidecars_round_trip(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
     Ok(())
 }
 
-fn refused(d: Dir, expected: assets.BuildError) -> bool waits {
-    let Error(got) = assets.from_dir(d, list.new()) else {
-        return false
-    }
-    match got {
-        StaleSidecar(path) => match expected {
-            StaleSidecar(want) => path == want,
+/// The refusal a law expects.
+type Refusal = Stale(String) | Bad(u64)
+
+fn refused(d: Dir, expected: Refusal) -> bool waits {
+    match assets.from_dir(d, list.new()) {
+        Error(StaleSidecar(path)) => match expected {
+            Stale(want) => path == want,
             _ => false,
         },
-        BadCodings(line) => match expected {
-            BadCodings(want) => line == want,
+        Error(BadCodings(line)) => match expected {
+            Bad(want) => line == want,
             _ => false,
         },
         _ => false,
@@ -368,8 +368,10 @@ fn codings_with(old: String, new: String) -> Bytes {
 /// coding of the new bytes. `from_dir` refuses every sidecar that is not bound to the
 /// identity and sidecar bytes on disk, every row whose sidecar is absent, and every
 /// non-canonical binding file, naming the sidecar or the 1-based line.
+// `tasks` is unused: without it the native subset refuses to lower the dropped
+// `Ok` manifests (seed bootstrap-1e2b59fb).
 @test
-fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
+fn sidecar_binding_refusals(root: Dir, tasks: Tasks) -> Result[(), ()] waits {
     let d = scratch(root, "sidecar-binding-refusals-")
     write_app(d)
     let br_row =
@@ -379,18 +381,18 @@ fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
     let mut swapped = string.from("hirsel-codings 1\n")
     string.push(mut swapped, gz_row)
     string.push(mut swapped, br_row)
-    let cases: List[(Bytes, assets.BuildError)] = [
+    let cases: List[(Bytes, Refusal)] = [
         // Another identity digest, then another sidecar digest, in the gzip row.
-        (codings_with("gzip 4159", "gzip 5159"), StaleSidecar("app.js.gz")),
-        (codings_with(" 057c", " 157c"), StaleSidecar("app.js.gz")),
-        (codings_with(gz_row, ""), StaleSidecar("app.js.gz")),
-        (codings_with(br_row, ""), StaleSidecar("app.js.br")),
-        (codings_with("hirsel-codings 1", "hirsel-codings 2"), BadCodings(1)),
-        (codings_with("1f20453b", "1F20453B"), BadCodings(2)),
-        (codings_with("br 4159", "br  4159"), BadCodings(2)),
-        (codings_with("app.js\ngzip", "app.js\r\ngzip"), BadCodings(2)),
-        (codings_with(gz_row, br_row), BadCodings(3)),
-        (std.http.copy_bytes(string.as_bytes(swapped)), BadCodings(3)),
+        (codings_with("gzip 4159", "gzip 5159"), Stale("app.js.gz")),
+        (codings_with(" 057c", " 157c"), Stale("app.js.gz")),
+        (codings_with(gz_row, ""), Stale("app.js.gz")),
+        (codings_with(br_row, ""), Stale("app.js.br")),
+        (codings_with("hirsel-codings 1", "hirsel-codings 2"), Bad(1)),
+        (codings_with("1f20453b", "1F20453B"), Bad(2)),
+        (codings_with("br 4159", "br  4159"), Bad(2)),
+        (codings_with("app.js\ngzip", "app.js\r\ngzip"), Bad(2)),
+        (codings_with(gz_row, br_row), Bad(3)),
+        (std.http.copy_bytes(string.as_bytes(swapped)), Bad(3)),
         (
             std
                 .http
@@ -399,7 +401,7 @@ fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
                 0,
                 string.byte_len(APP_CODINGS) - 1,
             )),
-            BadCodings(0),
+            Bad(0),
         ),
     ]
     for (text, expected) in cases {
@@ -407,10 +409,10 @@ fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
         holds(refused(d, expected), result.unwrap(string.from_utf8(std.http.copy_bytes(text))))?
     }
     result.unwrap(std.file.remove(d, ".hirsel-codings"))
-    holds(refused(d, StaleSidecar("app.js.gz")), "a sidecar without a binding file was accepted")?
+    holds(refused(d, Stale("app.js.gz")), "a sidecar without a binding file was accepted")?
     result.unwrap(std.file.write(d, ".hirsel-codings", string.as_bytes(APP_CODINGS)))
     result.unwrap(std.file.remove(d, "app.js.br"))
-    holds(refused(d, StaleSidecar("app.js.br")), "a row without its sidecar was accepted")?
+    holds(refused(d, Stale("app.js.br")), "a row without its sidecar was accepted")?
     Ok(())
 }
 

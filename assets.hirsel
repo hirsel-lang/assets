@@ -514,7 +514,10 @@ fn available(item: Entry) -> std.http1.Codings noalloc {
     std.http1.codings(identity, gzip, false, brotli)
 }
 
-fn format_of(item: Entry, coding: std.http1.ContentCoding) -> Option[View[Representation]] in item noalloc {
+fn format_of(
+    item: Entry,
+    coding: std.http1.ContentCoding,
+) -> Option[View[Representation]] in item noalloc {
     for i in 0u64 .. list.len(item.formats) {
         if content_coding(item.formats[i].coding) == coding {
             return list.get(item.formats, i)

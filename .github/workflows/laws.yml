@@ -26,4 +26,7 @@ jobs:
         hirsel.ai/assets@1/laws/conformance_ranges_and_if_range
         hirsel.ai/assets@1/laws/conformance_path_traversal_canonicalization_and_symlinks
         hirsel.ai/assets@1/laws/conformance_conditional_etag_and_negotiation
-      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 13}'
+        hirsel.ai/assets@1/laws/producer_sidecars_round_trip
+        hirsel.ai/assets@1/laws/sidecar_binding_refusals
+        hirsel.ai/assets@1/laws/sidecar_drift
+      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 15}'
