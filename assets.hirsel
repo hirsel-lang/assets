@@ -637,6 +637,7 @@ fn disk_payload(
     take name: String,
     size: u64,
     modified_ns: i64,
+    inode: u64,
     first: u64,
     end: u64,
 ) -> Result[std.http.Response, std.http.HandlerError] {
@@ -647,6 +648,7 @@ fn disk_payload(
             path: take name,
             size,
             modified_ns,
+            inode,
             offset: first,
             length: end - first,
         ),
@@ -664,8 +666,17 @@ fn payload(
             root,
             name,
             modified_ns,
-            _,
-        ) => disk_payload(status, root, string.from(name), selected.size, modified_ns, first, end),
+            inode,
+        ) => disk_payload(
+            status,
+            root,
+            string.from(name),
+            selected.size,
+            modified_ns,
+            inode,
+            first,
+            end,
+        ),
         Embedded(stored) => {
             let body = option.unwrap(std.stream.slice(shared.share(stored), first, end - first))
             std.http.response_slice(status, take body, false)

@@ -201,8 +201,8 @@ pub fn respond_site(
         return site_failed(report, "assets: invalid site file path\n")
     }
     match std.dir.stat(root, name) {
-        Ok(Stat(kind: File, size, modified_ns, ..)) => {
-            let mut reply = disk_payload(200, root, take name, size, modified_ns, 0, size)?
+        Ok(Stat(kind: File, size, modified_ns, inode)) => {
+            let mut reply = disk_payload(200, root, take name, size, modified_ns, inode, 0, size)?
             site_fields(mut reply, asset.content_type)?
             Ok(take reply)
         },
