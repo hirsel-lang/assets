@@ -2,7 +2,9 @@ pkg_v1.Package(
     name: "hirsel.ai/assets",
     version: "1.3.0",
     min_hirsel: "0.6.0",
-    description: Some("Static HTTP assets, SPA fallback, and live sites on an HTTP or WebSocket listener."),
+    description: Some(
+        "Static HTTP assets, SPA fallback, and live sites on an HTTP or WebSocket listener.",
+    ),
     topics: Some(["http", "static-files", "web", "spa", "assets"]),
     charge: ChargeV1,
     sources: [("assets.hirsel", "assets"), ("site.hirsel", "assets")],
@@ -25,9 +27,21 @@ pkg_v1.Package(
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
     tests: Some(Tests(
-        sources: [("laws.hirsel", "laws"), ("conformance_laws.hirsel", "laws"), ("site_laws.hirsel", "laws"), ("sidecar_laws.hirsel", "laws")],
+        sources: [
+            ("laws.hirsel", "laws"),
+            ("conformance_laws.hirsel", "laws"),
+            ("site_laws.hirsel", "laws"),
+            ("sidecar_laws.hirsel", "laws"),
+            ("replace_laws.hirsel", "laws"),
+        ],
         root_limit: Some(134217728),
-        grants: [Clock, Tasks, Dir("."), Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)), Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535))],
+        grants: [
+            Clock,
+            Tasks,
+            Dir("."),
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+        ],
         runs: [],
     )),
 )

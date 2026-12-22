@@ -4,6 +4,11 @@
 // Where Hirsel is stricter than an upstream server (RFC 9110 §14.1.2 empty/zero ranges,
 // zero-listing directories, symlink refusal, dot-segment rejection), the Hirsel-is-better
 // refusal is documented and asserted explicitly.
+// Upstream cases left out: Last-Modified, If-Modified-Since and date If-Range (assets sends
+// only ETags), multipart/byteranges (several ranges get the whole file), directory index,
+// listing and trailing-slash redirects (404 by contract), deflate, zstd and unbound sidecars
+// (only gzip and br from the binding file), method refusal and fallback services (the
+// router's), and Go's sendfile tests (std.http_writer sends the file).
 @test
 fn conformance_ranges_and_if_range(
     root: Dir,
@@ -162,6 +167,34 @@ fn conformance_ranges_and_if_range(
     Ok(())
 }
 
+/// The fields with ID and GZ replaced by the identity and gzip tags, and their line end.
+fn tagged(shape: String) -> String {
+    let raw = string.as_bytes(shape)
+    let mut out: Bytes = list.with_capacity(256)
+    let mut at = 0u64
+    while at < list.len(raw) {
+        let pair = list.slice(raw, at, order.min(at + 2, list.len(raw)))
+        if pair == b"ID" || pair == b"GZ" {
+            list.extend(
+                mut out,
+                string.as_bytes(
+                    if pair == b"ID" {
+                        IDENTITY_TAG
+                    } else {
+                        GZIP_TAG
+                    },
+                ),
+            )
+            at += 2
+        } else {
+            list.push(mut out, raw[at])
+            at += 1
+        }
+    }
+    list.extend(mut out, b"\r\n")
+    result.unwrap(string.from_utf8(take out))
+}
+
 @test
 fn conformance_conditional_etag_and_negotiation(
     n: Net,
@@ -229,6 +262,44 @@ fn conformance_conditional_etag_and_negotiation(
         || status(inm_wins) != 304
         || list.len(body(inm_wins)) != 0 {
         fail("If-None-Match conditional evaluation disagreed with RFC 9110 / Go / tower-http")
+    }
+    // RFC 9110 §13.1.1 and §13.2.2: If-Match compares strongly with the selected
+    // representation and comes before If-None-Match and Range. Without a Last-Modified,
+    // the date conditions are ignored (§13.1.3, §13.1.4). ID and GZ stand for the tags.
+    let preconditions: List[
+        (String, String, u16),
+    ] = [
+        ("GET", "If-Match: ID", 200),
+        ("GET", "If-Match: *", 200),
+        ("GET", "If-Match: \"x\", ID", 200),
+        ("GET", "If-Match: \"x\"\r\nIf-Match: ID", 200),
+        ("GET", "If-Match: \"x,y\" ,, ID", 200),
+        ("GET", "If-Match: \"x\"", 412),
+        ("HEAD", "If-Match: \"x\"", 412),
+        ("GET", "If-Match: W/ID", 412),
+        ("GET", "If-Match: ", 412),
+        ("GET", "If-Match: GZ", 412),
+        ("GET", "Accept-Encoding: gzip\r\nIf-Match: GZ", 200),
+        ("GET", "Accept-Encoding: gzip\r\nIf-Match: ID", 412),
+        ("GET", "If-Match: ID\r\nIf-None-Match: ID", 304),
+        ("GET", "If-Match: \"x\"\r\nIf-None-Match: ID", 412),
+        ("GET", "If-Match: ID\r\nRange: bytes=1-2", 206),
+        ("GET", "If-Match: \"x\"\r\nRange: bytes=1-2", 412),
+        ("GET", "If-Match: \"x\"\r\nRange: bytes=99-", 412),
+        ("GET", "If-Unmodified-Since: Thu, 01 Jan 1970 00:00:00 GMT", 200),
+        ("GET", "If-Modified-Since: Fri, 31 Dec 9999 23:59:59 GMT", 200),
+    ]
+    for (method, shape, expected) in preconditions {
+        let fields = tagged(shape)
+        let r = exchange(n, c, a, method, "/doc.txt", fields)
+        holds(
+            status(r) == expected
+                && (expected != 412 || list.len(body(r)) == 0 && field_is(r, "Content-Range", "")),
+            string.from(shape),
+        )?
+    }
+    if status(exchange(n, c, a, "GET", "/absent.txt", "If-Match: \"x\"\r\n")) != 404 {
+        fail("a missing file must stay 404 under a condition (RFC 9110 §13.2.1)")
     }
     // 2. Accept-Encoding negotiation over {identity, gzip, br} (RFC 9110 §12.5.3, §8.4.1.3).
     // The highest positive q wins and ties go br > gzip > identity. A listed coding uses its

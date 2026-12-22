@@ -56,10 +56,10 @@ fn serve(take job: Server) waits {
     let mut routes: std.router.Builder[assets.Manifest] = std.router.builder()
     result.unwrap(std.router.add(mut routes, "GET", "/{path...}", std.router.raw(asset_reply)))
     let mut cfg = std.http.defaults()
-    cfg.sockets_max = 4
-    cfg.http_max = 4
-    cfg.conns_max = 4
-    cfg.ip_sockets_max = 4
+    cfg.sockets_max = 8
+    cfg.http_max = 8
+    cfg.conns_max = 8
+    cfg.ip_sockets_max = 8
     cfg.handler_bytes = handler_bytes
     result
         .unwrap(std.http.serve_with_stop(

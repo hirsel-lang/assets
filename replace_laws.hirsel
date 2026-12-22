@@ -1,0 +1,228 @@
+// Files replaced by rename, the way release tools publish. The size and modification time
+// of a file do not identify its bytes: both can be copied to the replacement. Oracles: the
+// SHA-256 of the received bytes, the fixed versions, and RFC 9110 §13.1 and §14.
+const VERSION_BYTES: u64 = 300000
+
+fn tag_of(data: Bytes) -> String {
+    let digest = hex_digest(data)
+    "\"\(digest)\""
+}
+
+/// Bug: the manifest compared the size and modification time alone, so a replacement with
+/// both unchanged was served under the ETag of the file it replaced, and a client holding
+/// the old bytes got 304. Two writes inside one timestamp tick give files with equal times.
+@test
+fn renamed_replacement_with_the_old_size_and_time(
+    root: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let d = scratch(root, "renamed-replacement-")
+    let mut at = 0u64
+    let mut paired = false
+    while !paired {
+        if at == 200 {
+            fail("no two files shared a modification time")
+        }
+        at += 1
+        result.unwrap(std.dir.create_dir(d, "\(at)"))
+        let pair = result.unwrap(std.dir.narrow(d, "\(at)"))
+        result.unwrap(std.file.write(pair, "app.js", patterned(4000, 0)))
+        result.unwrap(std.file.write(pair, "next.js", patterned(4000, 1)))
+        let old = result.unwrap(std.dir.stat(pair, "app.js"))
+        let new = result.unwrap(std.dir.stat(pair, "next.js"))
+        paired = old.modified_ns == new.modified_ns
+    }
+    let live = result.unwrap(std.dir.narrow(d, "\(at)"))
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(live, list.new())), 4096)
+    let a = running.address
+    let Some(old_tag) = served(live, n, c, a, "/app.js", "app.js") else {
+        fail("the hashed version was not served")
+    }
+    result.unwrap(host.rename(live, "next.js", "app.js"))
+    let fresh = served(live, n, c, a, "/app.js", "app.js") != None
+    let mut fields = string.from("If-None-Match: ")
+    string.push(mut fields, result.unwrap(string.from_utf8(old_tag)))
+    string.push(mut fields, "\r\n")
+    let revalidated = exchange(n, c, a, "GET", "/app.js", fields)
+    finish(take running)
+    if !fresh {
+        fail("the replacement was served under the ETag of the file it replaced")
+    }
+    holds(
+        status(revalidated) == 200 && body(revalidated) == patterned(4000, 1),
+        "the old ETag still validated after the file was replaced",
+    )
+}
+
+type Reader: send {
+    n: Net,
+    c: Clock,
+    address: Addr,
+    first: u64,
+}
+
+fn asked(kind: u64, first: String, second: String) -> String {
+    match kind {
+        1 => "Range: bytes=100000-199999\r\n",
+        2 => "Accept-Encoding: gzip\r\n",
+        3 => "If-None-Match: \(first)\r\n",
+        4 => "Range: bytes=-1000\r\nIf-Range: \(first)\r\n",
+        5 => "If-Match: \(second)\r\n",
+        6 => "Range: bytes=0-1, 5-6\r\n",
+        7 => "Range: bytes=300000-\r\n",
+        8 => "Accept-Encoding: gzip\r\nRange: bytes=0-99\r\n",
+        _ => "",
+    }
+}
+
+fn whole(r: Reply, versions: List[Bytes], packed: Bytes) -> bool {
+    if !field_is(r, "ETag", tag_of(body(r))) || !field_is(r, "Content-Range", "") {
+        return false
+    }
+    if field_is(r, "Content-Encoding", "gzip") {
+        return body(r) == packed
+    }
+    field_is(r, "Content-Encoding", "") && (body(r) == versions[0] || body(r) == versions[1])
+}
+
+fn part(r: Reply, versions: List[Bytes], packed: Bytes, first: u64, end: u64) -> bool {
+    let mut range = "bytes \(first)-\(end - 1)/"
+    if field_is(r, "Content-Encoding", "gzip") {
+        string.push(mut range, decimal(list.len(packed)))
+        return field_is(r, "ETag", tag_of(packed))
+            && field_is(r, "Content-Range", range)
+            && body(r) == list.slice(packed, first, end)
+    }
+    string.push(mut range, decimal(VERSION_BYTES))
+    for version in versions {
+        if field_is(r, "ETag", tag_of(version)) {
+            return field_is(r, "Content-Range", range) && body(r) == list.slice(version, first, end)
+        }
+    }
+    false
+}
+
+fn answered(
+    r: Reply,
+    kind: u64,
+    versions: List[Bytes],
+    packed: Bytes,
+    first: String,
+    second: String,
+) -> bool {
+    match status(r) {
+        200 => match kind {
+            7 => false,
+            5 => field_is(r, "ETag", second) && whole(r, versions, packed),
+            3 => !field_is(r, "ETag", first) && whole(r, versions, packed),
+            4 => !field_is(r, "ETag", first) && whole(r, versions, packed),
+            0 | 2 | 6 => whole(r, versions, packed),
+            _ => false,
+        },
+        206 => match kind {
+            1 => part(r, versions, packed, 100000, 200000),
+            4 => field_is(r, "ETag", first)
+                && part(r, versions, packed, VERSION_BYTES - 1000, VERSION_BYTES),
+            8 => part(r, versions, packed, 0, 100),
+            _ => false,
+        },
+        304 => kind == 3 && field_is(r, "ETag", first) && list.len(body(r)) == 0,
+        412 => kind == 5 && !field_is(r, "ETag", second) && list.len(body(r)) == 0,
+        416 => kind == 7 && field_is(r, "Content-Range", "bytes */300000"),
+        _ => false,
+    }
+}
+
+/// Returns the first request with a wrong answer, or how many were answered.
+fn read_while_replaced(take job: Reader) -> Result[u64, String] waits {
+    let versions: List[Bytes] = [patterned(VERSION_BYTES, 0), patterned(VERSION_BYTES, 1)]
+    let packed = gzip_of(versions[0])
+    let first = tag_of(versions[0])
+    let second = tag_of(versions[1])
+    let mut done = 0u64
+    for i in 0u64 .. 90 {
+        let kind = (i + job.first) % 9
+        let still = i % 5 == 4
+        let r = exchange_with(
+            job.n,
+            job.c,
+            job.address,
+            "GET",
+            if still {
+                "/still.js"
+            } else {
+                "/app.js"
+            },
+            asked(kind, first, second),
+            400000,
+            None,
+        )
+        let code = status(r)
+        // README: a file that changes between its lookup and its send is a 500.
+        if code == 500 && !still {
+            continue
+        }
+        if !answered(r, kind, versions, packed, first, second) {
+            return Error("request kind \(kind) got \(code) with \(list.len(body(r))) body bytes")
+        }
+        done += 1
+    }
+    Ok(done)
+}
+
+fn gzip_of(data: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    std.flate.encode(mut out, Gzip, data, option.unwrap(std.flate.checked_level(6)))
+    take out
+}
+
+/// Three clients mix whole, ranged, conditional and compressed requests while one file is
+/// replaced by rename and another stays. Every answer must be consistent with one version:
+/// its ETag is the SHA-256 of that version's bytes, and a range, a 304 or a 412 agrees with
+/// the same tag.
+@test
+fn mixed_requests_while_a_file_is_replaced(
+    root: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let d = scratch(root, "mixed-requests-")
+    let versions: List[Bytes] = [patterned(VERSION_BYTES, 0), patterned(VERSION_BYTES, 1)]
+    let packed = gzip_of(versions[0])
+    for name in ["app.js", "still.js"] {
+        result.unwrap(std.file.write(d, name, versions[0]))
+        result.unwrap(std.file.write(d, "\(name).gz", packed))
+    }
+    bind(d, [("gzip", "app.js"), ("gzip", "still.js")])
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let a = running.address
+    let mut readers: List[Task[Result[u64, String]]] = list.with_capacity(3)
+    for i in 0u64 .. 3 {
+        list.push(
+            mut readers,
+            task.spawn(
+                tasks,
+                bytes 16777216,
+                Reader(n, c, address: a, first: i * 3),
+                read_while_replaced,
+            ),
+        )
+    }
+    for i in 1u64 .. 61 {
+        result.unwrap(std.file.write(d, "next.tmp", versions[i % 2]))
+        result.unwrap(host.rename(d, "next.tmp", "app.js"))
+        clock.sleep_ns(c, 5000000)
+    }
+    for take reader in take readers {
+        match result.unwrap(task.join(take reader)) {
+            Ok(done) => holds(done >= 45, "most requests during the replacements got 500")?,
+            Error(take why) => fail(take why),
+        }
+    }
+    let last = served(d, n, c, a, "/app.js", "app.js") != None
+    finish(take running)
+    holds(last, "the last replacement was not served")
+}

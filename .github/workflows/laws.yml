@@ -23,10 +23,21 @@ jobs:
       tests: |
         . --grant Clock --grant Tasks --grant Fs --grant Net
       required: |
-        hirsel.ai/assets@1/laws/conformance_ranges_and_if_range
-        hirsel.ai/assets@1/laws/conformance_path_traversal_canonicalization_and_symlinks
         hirsel.ai/assets@1/laws/conformance_conditional_etag_and_negotiation
+        hirsel.ai/assets@1/laws/conformance_path_traversal_canonicalization_and_symlinks
+        hirsel.ai/assets@1/laws/conformance_ranges_and_if_range
+        hirsel.ai/assets@1/laws/dir_edit
+        hirsel.ai/assets@1/laws/dir_ranges
+        hirsel.ai/assets@1/laws/disk_budget_and_mount
+        hirsel.ai/assets@1/laws/edit_during_send
+        hirsel.ai/assets@1/laws/http_dir_asset_exact_path_index
+        hirsel.ai/assets@1/laws/mixed_requests_while_a_file_is_replaced
         hirsel.ai/assets@1/laws/producer_sidecars_round_trip
+        hirsel.ai/assets@1/laws/renamed_replacement_with_the_old_size_and_time
         hirsel.ai/assets@1/laws/sidecar_binding_refusals
         hirsel.ai/assets@1/laws/sidecar_drift
-      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 15}'
+        hirsel.ai/assets@1/laws/site_live_release_and_head
+        hirsel.ai/assets@1/laws/site_sdk_inventory
+        hirsel.ai/assets@1/laws/spa_fallback_and_status
+        hirsel.ai/assets@1/laws/validators
+      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 17}'

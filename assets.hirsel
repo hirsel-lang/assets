@@ -2,8 +2,9 @@
 
 pub type Coding: key + send = Identity | Gzip | Brotli
 
-/// A file is named with its modification time when it was hashed.
-type Source: shareable + send = Embedded(Shared[Bytes]) | Disk(Dir, String, i64)
+/// A file is named with its modification time and inode when it was hashed. A release
+/// tool can give a renamed replacement the size and modification time of the old file.
+type Source: shareable + send = Embedded(Shared[Bytes]) | Disk(Dir, String, i64, u64)
 
 pub opaque type Representation: shareable + send {
     coding: Coding,
@@ -280,7 +281,7 @@ fn disk_representation(
         if size == before.size && size == after.size && before.modified_ns == after.modified_ns {
             return Ok(Representation(
                 coding,
-                source: Disk(root, string.from(name), after.modified_ns),
+                source: Disk(root, string.from(name), after.modified_ns, after.inode),
                 size,
                 etag: entity_tag(sha256.finish(digest)),
             ))
@@ -294,11 +295,16 @@ fn disk_representation(
 fn version_now(indexed: Representation) -> Result[Option[Representation], IoError] waits {
     match indexed.source {
         Embedded(_) => Ok(None),
-        Disk(root, name, modified_ns) => {
-            let Stat(kind: File, size, modified_ns: now_ns, ..) = std.dir.stat(root, name)? else {
+        Disk(root, name, modified_ns, inode) => {
+            let Stat(
+                kind: File,
+                size,
+                modified_ns: now_ns,
+                inode: now_inode,
+            ) = std.dir.stat(root, name)? else {
                 return Error(NotFound)
             }
-            if size == indexed.size && now_ns == modified_ns {
+            if size == indexed.size && now_ns == modified_ns && now_inode == inode {
                 return Ok(None)
             }
             Ok(Some(disk_representation(root, name, indexed.coding, REQUEST_BLOCK)?))
@@ -526,7 +532,7 @@ fn format_of(
     None
 }
 
-fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
+fn matches_tag(raw: Bytes, expected: Bytes, strong: bool) -> bool {
     let input = std.http1.trim_ows(raw)
     if input == string.as_bytes("*") {
         return true
@@ -538,7 +544,8 @@ fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
             at += 1
             continue
         }
-        if n - at >= 2 && input[at] == b'W' && input[at + 1] == b'/' {
+        let weak = n - at >= 2 && input[at] == b'W' && input[at + 1] == b'/'
+        if weak {
             at += 2
         }
         if at == n || input[at] != b'"' {
@@ -553,7 +560,7 @@ fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
             return false
         }
         at += 1
-        let matched = list.slice(input, from, at) == expected
+        let matched = list.slice(input, from, at) == expected && !(strong && weak)
         while at < n && std.http_connection_fields.whitespace(input[at]) {
             at += 1
         }
@@ -567,17 +574,20 @@ fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
     false
 }
 
-fn unchanged(req: std.http.Request, etag: String) -> bool {
-    let name = string.as_bytes("If-None-Match")
-    let expected = string.as_bytes(etag)
+/// Whether any member of the named field matches, or None when the request lacks it.
+fn condition(req: std.http.Request, name: String, etag: String, strong: bool) -> Option[bool] {
     let mut i: u64 = 0
-    while let Some(raw) = std.http.field_at(req, name, i) {
-        if matches_tag(raw, expected) {
-            return true
+    while let Some(raw) = std.http.field_at(req, string.as_bytes(name), i) {
+        if matches_tag(raw, string.as_bytes(etag), strong) {
+            return Some(true)
         }
         i += 1
     }
-    false
+    if i == 0 {
+        None
+    } else {
+        Some(false)
+    }
 }
 
 fn field(
@@ -654,6 +664,7 @@ fn payload(
             root,
             name,
             modified_ns,
+            _,
         ) => disk_payload(status, root, string.from(name), selected.size, modified_ns, first, end),
         Embedded(stored) => {
             let body = option.unwrap(std.stream.slice(shared.share(stored), first, end - first))
@@ -727,7 +738,13 @@ fn version_reply(
     selected: Representation,
     immutable: bool,
 ) -> Result[std.http.Response, std.http.HandlerError] {
-    let mut reply = if unchanged(req, selected.etag) {
+    if condition(req, "If-Match", selected.etag, true) == Some(false) {
+        let mut failed = std.http.response(412, list.new(), false)?
+        field(mut failed, "ETag", selected.etag)?
+        field(mut failed, "Vary", "Accept-Encoding")?
+        return Ok(take failed)
+    }
+    let mut reply = if condition(req, "If-None-Match", selected.etag, false) == Some(true) {
         std.http.response(304, list.new(), false)?
     } else if let Some(want) = range_request(req, selected) {
         let size = selected.size

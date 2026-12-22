@@ -60,11 +60,11 @@ raw and percent-encoded dot segments before the handler runs. A handler composin
 other routes with `respond` can inspect the status with `std.http.response_status`.
 
 The builder hashes each file in 8 KiB chunks and stores only paths, lengths,
-modification times and validators. A version of a file is its size and its
-modification time.
+modification times and validators. A version of a file is its size,
+modification time and inode.
 
 For each request, `respond` compares the selected file with the hashed version.
-If its size or modification time changed, `respond` hashes the file again and
+If any of them changed, `respond` hashes the file again and
 answers with the file's current bytes, length and ETag under its original name,
 while the fingerprinted name of the old version gets 404. The hash reads the
 file in 1 KiB blocks, so it fits a 4096-byte `handler_bytes` for a file of any
@@ -75,7 +75,7 @@ with 500.
 
 This check is the whole mechanism, so `hirsel dev` and other long-running
 servers need no file watcher. Two limits follow from what a version is. An edit
-that keeps the size and lands in the same file system timestamp tick as the
+in place that keeps the size and lands in the same file system timestamp tick as the
 hashed version is not seen.
 
 Each sibling has its own validator and file version. Before serving any
@@ -117,8 +117,10 @@ preference unless `identity;q=0` or `*;q=0` excludes it. A missing or empty
 response is 406.
 
 Each representation's quoted SHA-256 is its strong ETag. Every 200, 206, 304,
-406 and 416 asset response carries `Vary: Accept-Encoding`. `If-None-Match`
-uses weak comparison against the selected representation and gives 304. Asset
+406, 412 and 416 asset response carries `Vary: Accept-Encoding`. `If-Match` uses
+strong comparison against the selected representation and gives 412 when no tag
+matches, before any other condition. `If-None-Match` uses weak comparison and
+gives 304. No `Last-Modified` is sent, so date conditions are ignored. Asset
 representations include `X-Content-Type-Options: nosniff`.
 
 GET accepts a single inclusive, open-ended, or suffix byte range. A 206 includes
@@ -173,7 +175,10 @@ and SDK inventory enforcement.
 It checks negotiation, validators, ranges and `Vary` on each representation,
 and that sidecars and the binding file never serve under their own names. It
 checks each binding refusal and the drift of a sibling or an original after the
-build. `conformance_laws.hirsel` holds the `Accept-Encoding` table.
+build. `conformance_laws.hirsel` holds the `Accept-Encoding`
+and precondition tables. `replace_laws.hirsel` replaces files by rename, with an unchanged
+size and modification time and under concurrent ranged, conditional and compressed
+requests.
 
 ## License
 
