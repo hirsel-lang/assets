@@ -108,7 +108,7 @@ fn site_fields(
     mut reply: std.http.Response,
     content_type: String,
 ) -> Result[(), std.http.HandlerError] {
-    field(mut reply, "Cache-Control", "no-store")?
+    std.http.header_frozen(mut reply, b"Cache-Control", b"no-store")?
     media_fields(mut reply, content_type)
 }
 

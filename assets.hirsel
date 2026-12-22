@@ -590,15 +590,15 @@ fn condition(req: std.http.Request, name: String, etag: String, strong: bool) ->
     }
 }
 
-fn field(
+fn text_field(
     mut reply: std.http.Response,
-    name: String,
+    take name: FrozenBytes,
     value: String,
 ) -> Result[(), std.http.HandlerError] {
-    std.http.header(
+    std.http.header_frozen(
         mut reply,
-        std.http.copy_bytes(string.as_bytes(name)),
-        std.http.copy_bytes(string.as_bytes(value)),
+        take name,
+        bytebuf.freeze(std.http.copy_bytes(string.as_bytes(value))),
     )
 }
 
@@ -606,8 +606,8 @@ fn media_fields(
     mut reply: std.http.Response,
     content_type: String,
 ) -> Result[(), std.http.HandlerError] {
-    field(mut reply, "Content-Type", content_type)?
-    field(mut reply, "X-Content-Type-Options", "nosniff")
+    text_field(mut reply, b"Content-Type", content_type)?
+    std.http.header_frozen(mut reply, b"X-Content-Type-Options", b"nosniff")
 }
 
 fn range_request(req: std.http.Request, selected: Representation) -> Option[std.http_range.Want] {
@@ -686,7 +686,7 @@ fn payload(
 
 fn not_acceptable() -> Result[std.http.Response, std.http.HandlerError] {
     let mut unavailable = std.http.response(406, list.new(), false)?
-    field(mut unavailable, "Vary", "Accept-Encoding")?
+    std.http.header_frozen(mut unavailable, b"Vary", b"Accept-Encoding")?
     Ok(take unavailable)
 }
 
@@ -751,8 +751,8 @@ fn version_reply(
 ) -> Result[std.http.Response, std.http.HandlerError] {
     if condition(req, "If-Match", selected.etag, true) == Some(false) {
         let mut failed = std.http.response(412, list.new(), false)?
-        field(mut failed, "ETag", selected.etag)?
-        field(mut failed, "Vary", "Accept-Encoding")?
+        text_field(mut failed, b"ETag", selected.etag)?
+        std.http.header_frozen(mut failed, b"Vary", b"Accept-Encoding")?
         return Ok(take failed)
     }
     let mut reply = if condition(req, "If-None-Match", selected.etag, false) == Some(true) {
@@ -761,42 +761,38 @@ fn version_reply(
         let size = selected.size
         let Some((first, end)) = std.http_range.range_span(want, size) else {
             let mut unsatisfied = std.http.response(416, b"", false)?
-            std.http.header(
+            std.http.header_frozen(
                 mut unsatisfied,
                 b"Content-Range",
-                std.http_range.content_range(size, None),
+                bytebuf.freeze(std.http_range.content_range(size, None)),
             )?
-            field(mut unsatisfied, "Accept-Ranges", "bytes")?
-            field(mut unsatisfied, "Vary", "Accept-Encoding")?
+            std.http.header_frozen(mut unsatisfied, b"Accept-Ranges", b"bytes")?
+            std.http.header_frozen(mut unsatisfied, b"Vary", b"Accept-Encoding")?
             return Ok(take unsatisfied)
         }
         let mut partial = payload(selected, 206, first, end)?
-        std.http.header(
+        std.http.header_frozen(
             mut partial,
             b"Content-Range",
-            std.http_range.content_range(size, Some((first, end))),
+            bytebuf.freeze(std.http_range.content_range(size, Some((first, end)))),
         )?
         take partial
     } else {
         payload(selected, 200, 0, selected.size)?
     }
-    field(mut reply, "Accept-Ranges", "bytes")?
-    field(mut reply, "ETag", selected.etag)?
+    std.http.header_frozen(mut reply, b"Accept-Ranges", b"bytes")?
+    text_field(mut reply, b"ETag", selected.etag)?
     media_fields(mut reply, item.media_type)?
-    field(mut reply, "Vary", "Accept-Encoding")?
-    field(
-        mut reply,
-        "Cache-Control",
-        if immutable {
-            "public, max-age=31536000, immutable"
-        } else {
-            "no-cache"
-        },
-    )?
+    std.http.header_frozen(mut reply, b"Vary", b"Accept-Encoding")?
+    if immutable {
+        std.http.header_frozen(mut reply, b"Cache-Control", b"public, max-age=31536000, immutable")?
+    } else {
+        std.http.header_frozen(mut reply, b"Cache-Control", b"no-cache")?
+    }
     match selected.coding {
         Identity => {},
-        Gzip => field(mut reply, "Content-Encoding", "gzip")?,
-        Brotli => field(mut reply, "Content-Encoding", "br")?,
+        Gzip => std.http.header_frozen(mut reply, b"Content-Encoding", b"gzip")?,
+        Brotli => std.http.header_frozen(mut reply, b"Content-Encoding", b"br")?,
     }
     Ok(take reply)
 }
