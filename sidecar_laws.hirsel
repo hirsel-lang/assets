@@ -368,10 +368,8 @@ fn codings_with(old: String, new: String) -> Bytes {
 /// coding of the new bytes. `from_dir` refuses every sidecar that is not bound to the
 /// identity and sidecar bytes on disk, every row whose sidecar is absent, and every
 /// non-canonical binding file, naming the sidecar or the 1-based line.
-// `tasks` is unused: without it the native subset refuses to lower the dropped
-// `Ok` manifests (seed bootstrap-1e2b59fb).
 @test
-fn sidecar_binding_refusals(root: Dir, tasks: Tasks) -> Result[(), ()] waits {
+fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
     let d = scratch(root, "sidecar-binding-refusals-")
     write_app(d)
     let br_row =
