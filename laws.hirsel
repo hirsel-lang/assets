@@ -268,7 +268,7 @@ fn dir_ranges(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits
     std.flate.encode(mut compressed, Gzip, text, option.unwrap(std.flate.checked_level(6)))
     result.unwrap(std.file.write(d, "style.css.gz", compressed))
     bind(d, [("gzip", "style.css")])
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 262144)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 262144)
     let a = running.address
     let zipped = exchange(n, c, a, "GET", "/style.css", "Accept-Encoding: gzip\r\n")
     let mut decoded: Bytes = list.new()
@@ -383,7 +383,7 @@ fn dir_edit(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let name = "sdk/entries.js"
     let url = "/sdk/entries.js"
     result.unwrap(std.file.write(d, name, patterned(13874, 0)))
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 4096)
     let a = running.address
     let Some(first) = served(d, n, c, a, url, name) else {
         fail("the hashed version was not served")
@@ -454,7 +454,7 @@ fn edit_during_send(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()]
     let d = scratch(root, "edit-during-send-")
     result.unwrap(std.file.write(d, "same.bin", b"x"))
     result.unwrap(std.file.write(d, "grow.bin", b"x"))
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 4096)
     let a = running.address
     let same = replaced_mid_send(
         d,
@@ -670,7 +670,7 @@ fn disk_budget_and_mount(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[()
     list.push(mut mount, "r1")
     let files = result.unwrap(
         bound bytes 65536 {
-            result.unwrap(assets.from_dir(d, take mount))
+            result.unwrap(assets.from_dir(d, take mount, InPlace))
         },
     )
     let running = start(n, c, tasks, take files, 4096)
@@ -707,7 +707,7 @@ fn spa_fallback_and_status(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[
     result.unwrap(std.file.write(d, "index.html", b"root"))
     result.unwrap(std.file.write(d, "200.html", b"hello"))
     result.unwrap(std.file.write(d, "help", b"exact match"))
-    let files = result.unwrap(assets.from_dir(d, list.new()))
+    let files = result.unwrap(assets.from_dir(d, list.new(), InPlace))
     let running = start(n, c, tasks, take files, 4096)
     let a = running.address
     if !shell_is(exchange(n, c, a, "GET", "/", ""), b"root")
@@ -744,7 +744,13 @@ fn spa_fallback_and_status(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[
     }
     finish(take running)
     result.unwrap(std.file.remove(d, "index.html"))
-    let shell_server = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let shell_server = start(
+        n,
+        c,
+        tasks,
+        result.unwrap(assets.from_dir(d, list.new(), InPlace)),
+        4096,
+    )
     let shell_addr = shell_server.address
     let only_shell = shell_is(exchange(n, c, shell_addr, "GET", "/", ""), b"hello")
         && shell_is(exchange(n, c, shell_addr, "GET", "/docs/intro", ""), b"hello")
@@ -756,7 +762,7 @@ fn spa_fallback_and_status(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[
     result.unwrap(std.file.write(d, "index.html", b"only index"))
     let mut mount: List[String] = list.new()
     list.push(mut mount, "sub")
-    let mounted_files = result.unwrap(assets.from_dir(d, take mount))
+    let mounted_files = result.unwrap(assets.from_dir(d, take mount, InPlace))
     let mount_server = start(n, c, tasks, take mounted_files, 4096)
     let mount_addr = mount_server.address
     let mounted = shell_is(exchange(n, c, mount_addr, "GET", "/sub", ""), b"only index")
@@ -785,7 +791,7 @@ fn http_dir_asset_exact_path_index(
     result.unwrap(std.file.write(d, "a/app.js", b"hello"))
     result.unwrap(std.file.write(d, "b/app.js", b"world"))
     result.unwrap(std.file.write(d, "b/app-2cf24dba.js", b"hello"))
-    let files = result.unwrap(assets.from_dir(d, ["static"]))
+    let files = result.unwrap(assets.from_dir(d, ["static"], InPlace))
     let running = start(n, c, tasks, take files, 4096)
     let cases: List[
         (String, Bytes, bool),
@@ -814,7 +820,7 @@ fn http_dir_asset_exact_path_index(
     holds(status(missing) == 404, "cross-directory fingerprint matched")?
     finish(take running)
     result.unwrap(std.file.write(d, "a/app-2cf24dba.js", b"hello"))
-    match assets.from_dir(d, list.new()) {
+    match assets.from_dir(d, list.new(), InPlace) {
         Error(UrlCollision(url)) => holds(url == "a/app-2cf24dba.js", "wrong collision path"),
         _ => fail("expected fingerprint collision"),
     }

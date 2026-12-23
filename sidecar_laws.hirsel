@@ -180,7 +180,7 @@ type Case {
 fn producer_sidecars_round_trip(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let d = scratch(root, "producer-sidecars-round-trip-")
     write_app(d)
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 4096)
     let a = running.address
     let br = app_brotli()
     let ae = "Accept-Encoding: gzip, br\r\n"
@@ -341,7 +341,7 @@ fn producer_sidecars_round_trip(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
 type Refusal = Stale(String) | Bad(u64)
 
 fn refused(d: Dir, expected: Refusal) -> bool waits {
-    match assets.from_dir(d, list.new()) {
+    match assets.from_dir(d, list.new(), InPlace) {
         Error(StaleSidecar(path)) => match expected {
             Stale(want) => path == want,
             _ => false,
@@ -426,7 +426,7 @@ fn sidecar_binding_refusals(root: Dir, tasks: Tasks) -> Result[(), ()] waits {
 fn sidecar_drift(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let d = scratch(root, "sidecar-drift-")
     write_app(d)
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 4096)
     let a = running.address
     let ae = "Accept-Encoding: gzip, br\r\n"
     result.unwrap(std.file.write(d, "app.js.br", b"\x0b\x02\x80other\x03"))

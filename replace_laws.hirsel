@@ -35,7 +35,13 @@ fn renamed_replacement_with_the_old_size_and_time(
         paired = old.modified_ns == new.modified_ns
     }
     let live = result.unwrap(std.dir.narrow(d, "\(at)"))
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(live, list.new())), 4096)
+    let running = start(
+        n,
+        c,
+        tasks,
+        result.unwrap(assets.from_dir(live, list.new(), InPlace)),
+        4096,
+    )
     let a = running.address
     let Some(old_tag) = served(live, n, c, a, "/app.js", "app.js") else {
         fail("the hashed version was not served")
@@ -197,7 +203,13 @@ fn mixed_requests_while_a_file_is_replaced(
         result.unwrap(std.file.write(d, "\(name).gz", packed))
     }
     bind(d, [("gzip", "app.js"), ("gzip", "still.js")])
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 4096)
+    let running = start(
+        n,
+        c,
+        tasks,
+        result.unwrap(assets.from_dir(d, list.new(), ReplacedOnly)),
+        4096,
+    )
     let a = running.address
     let mut readers: List[Task[Result[u64, String]]] = list.with_capacity(3)
     for i in 0u64 .. 3 {

@@ -11,15 +11,15 @@ fn asset(req: std.http.Request, scratch: Region, mut out: std.http.Responder,
 }
 
 // At startup:
-let files = assets.from_dir(web, list.new())? // mount at /
+let files = assets.from_dir(web, list.new(), InPlace)? // mount at /
 std.router.add(mut routes, "GET", "/{path...}", std.router.raw(asset))?
 // Pass `files` as the router state to std.http.serve.
 ```
 
 ## Building a manifest
 
-`assets.from_dir(web, take mount)` takes a `Dir` rooted at the public files and
-a `List[String]` of decoded URL path segments. For `/vm/assets/r1/`, pass the
+`assets.from_dir(web, take mount, edits)` takes a `Dir` rooted at the public files,
+a `List[String]` of decoded URL path segments and how the files can change. For `/vm/assets/r1/`, pass the
 three segments `vm`, `assets` and `r1`. A file named `x` directly in `web` then
 serves at `/vm/assets/r1/x`. Pass `list.new()` to mount at `/`.
 
@@ -97,7 +97,14 @@ with the version the head describes:
   declared `Content-Length`. HTTP/1.1 makes that an incomplete message (RFC 9112
   §8), which clients reject instead of using.
 
-So a complete 200 or 206 always carries the bytes its length and ETag describe.
+So a complete 200 or 206 carries the bytes its length and ETag describe, with one
+exception that `edits` controls:
+
+- `InPlace` copies every file before it is sent. Choose it when you are not sure.
+- `ReplacedOnly` promises that every change writes a new file and renames it over the
+  old one. The kernel may then send a large file's pages without copying them. If such a
+  file is edited or truncated in place anyway, a reply of the right length can carry
+  changed or zeroed bytes.
 For a release, keep the directory unchanged and build a manifest for a fresh
 directory. Whole and ranged embedded responses borrow the same shared bytes
 through `std.http.response_slice` without copying the payload.

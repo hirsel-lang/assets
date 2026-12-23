@@ -26,7 +26,7 @@ fn conformance_ranges_and_if_range(
     std.flate.encode(mut big_gz, Gzip, big_css, option.unwrap(std.flate.checked_level(6)))
     result.unwrap(std.file.write(d, "app.css.gz", big_gz))
     bind(d, [("gzip", "app.css")])
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new())), 65536)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 65536)
     let a = running.address
     // Fetch exact strong ETag of alpha.txt.
     let init = exchange(n, c, a, "GET", "/alpha.txt", "")
@@ -363,7 +363,13 @@ fn conformance_path_traversal_canonicalization_and_symlinks(
     result.unwrap(std.file.write(d, "public/UPPER.JS", b"1"))
     result.unwrap(std.file.write(d, "public/noext", b"raw"))
     let public_dir = result.unwrap(std.dir.narrow(d, "public"))
-    let running = start(n, c, tasks, result.unwrap(assets.from_dir(public_dir, list.new())), 65536)
+    let running = start(
+        n,
+        c,
+        tasks,
+        result.unwrap(assets.from_dir(public_dir, list.new(), InPlace)),
+        65536,
+    )
     let a = running.address
     // 1. Valid percent-encoded spaces, UTF-8, case-insensitive extension, unknown/no extension.
     let spaced = exchange(n, c, a, "GET", "/hello%20world.txt", "")
@@ -421,7 +427,7 @@ fn conformance_path_traversal_canonicalization_and_symlinks(
     result.unwrap(std.file.write(d, "col_root/a.txt", b"hello"))
     result.unwrap(std.file.write(d, "col_root/a-2cf24dba.txt", b"other"))
     let col_dir = result.unwrap(std.dir.narrow(d, "col_root"))
-    match assets.from_dir(col_dir, list.new()) {
+    match assets.from_dir(col_dir, list.new(), InPlace) {
         Error(UrlCollision(_)) => {},
         _ => fail("from_dir did not refuse a fingerprint URL collision with UrlCollision"),
     }

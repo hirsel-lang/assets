@@ -108,7 +108,7 @@ fn site_fields(
     mut reply: std.http.Response,
     content_type: String,
 ) -> Result[(), std.http.HandlerError] {
-    std.http.header_frozen(mut reply, b"Cache-Control", b"no-store")?
+    plain_field(mut reply, b"Cache-Control", b"no-store")?
     media_fields(mut reply, content_type)
 }
 
@@ -202,7 +202,18 @@ pub fn respond_site(
     }
     match std.dir.stat(root, name) {
         Ok(Stat(kind: File, size, modified_ns, inode)) => {
-            let mut reply = disk_payload(200, root, take name, size, modified_ns, inode, 0, size)?
+            // A live site may be edited in place at any time.
+            let mut reply = disk_payload(
+                200,
+                root,
+                take name,
+                size,
+                modified_ns,
+                inode,
+                0,
+                size,
+                InPlace,
+            )?
             site_fields(mut reply, asset.content_type)?
             Ok(take reply)
         },
