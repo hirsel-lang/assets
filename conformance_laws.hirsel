@@ -1,4 +1,4 @@
-// Tier-0 upstream HTTP static file server conformance laws ported from:
+// Cases from the static file server tests of:
 // - tower-rs/tower-http ServeDir (tower-http/src/services/fs/serve_dir/tests.rs, MIT)
 // - golang/go net/http FileServer (src/net/http/fs_test.go, BSD-3-Clause)
 // Where Hirsel is stricter than an upstream server (RFC 9110 §14.1.2 empty/zero ranges,

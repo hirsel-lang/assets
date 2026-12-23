@@ -1,8 +1,8 @@
 # hirsel.ai/assets
 
 `hirsel.ai/assets@1` serves static HTTP assets and SPA shells, and can build
-responses for a site on a WebSocket listener. It depends only on `std@1` and
-requests no ambient authority.
+responses for a site on a WebSocket listener. It depends on `std@1` and
+`hirsel.ai/mime@1`, and requests no ambient authority.
 
 ```hirsel
 fn asset(req: std.http.Request, scratch: Region, mut out: std.http.Responder,
