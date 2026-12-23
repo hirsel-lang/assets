@@ -673,16 +673,16 @@ fn reply_fields(
 
 fn range_request(req: std.http.Request, selected: Representation) -> Option[std.http_range.Want] {
     if std.http.method(req) != b"GET"
-        || std.http.field_at(req, b"range", 1) != None
-        || std.http.field_at(req, b"if-range", 1) != None {
+        || std.http.field_at(req, string.as_bytes("range"), 1) != None
+        || std.http.field_at(req, string.as_bytes("if-range"), 1) != None {
         return None
     }
-    if let Some(condition) = std.http.field(req, b"if-range") {
+    if let Some(condition) = std.http.field(req, string.as_bytes("if-range")) {
         if !string.starts_with(selected.etag, "\"") || condition != string.as_bytes(selected.etag) {
             return None
         }
     }
-    let value = std.http.field(req, b"range")?
+    let value = std.http.field(req, string.as_bytes("range"))?
     let want = std.http_range.parse_range(value)?
     // A nonzero suffix is satisfiable even for an empty file (§14.1.2). Ignore it
     // under §14.2 because there is no last byte for a 206 Content-Range.
