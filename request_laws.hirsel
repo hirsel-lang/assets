@@ -1,0 +1,176 @@
+type Stored {
+    accept: String,
+    coding: String,
+    tag: String,
+    other_tag: String,
+    data: Bytes,
+}
+
+type Selection = Ignored | Part(u64, u64) | Unsatisfiable
+
+type RangeCase {
+    value: String,
+    selection: Selection,
+}
+
+fn add_range(mut cases: List[RangeCase], value: String, selection: Selection) {
+    list.push(mut cases, RangeCase(value: string.from(value), selection))
+}
+
+/// Boundary ranges of an n-byte representation, with n > 2 and the selections written
+/// from RFC 9110 §14.1.2. Positions past u64 are still valid positions.
+fn range_cases(n: u64) -> List[RangeCase] {
+    let mut cases: List[RangeCase] = list.new()
+    add_range(mut cases, "", Ignored)
+    add_range(mut cases, "bytes=2-1", Ignored)
+    add_range(mut cases, "bytes=0-0,2-2", Ignored)
+    add_range(mut cases, "bytes=0-0", Part(0, 1))
+    add_range(mut cases, "bytes=0-\(n - 1)", Part(0, n))
+    add_range(mut cases, "bytes=0-\(n)", Part(0, n))
+    add_range(mut cases, "bytes=\(n - 1)-", Part(n - 1, n))
+    add_range(mut cases, "bytes=1-18446744073709551615", Part(1, n))
+    add_range(mut cases, "bytes=1-184467440737095516160", Part(1, n))
+    add_range(mut cases, "bytes=-1", Part(n - 1, n))
+    add_range(mut cases, "bytes=-\(n + 1)", Part(0, n))
+    add_range(mut cases, "bytes=-18446744073709551615", Part(0, n))
+    add_range(mut cases, "bytes=\(n)-", Unsatisfiable)
+    add_range(mut cases, "bytes=18446744073709551615-", Unsatisfiable)
+    add_range(mut cases, "bytes=184467440737095516160-", Unsatisfiable)
+    add_range(mut cases, "bytes=-0", Unsatisfiable)
+    take cases
+}
+
+fn add_field(mut fields: String, name: String, value: String) {
+    if value != "" {
+        string.push(mut fields, name)
+        string.push(mut fields, ": ")
+        string.push(mut fields, value)
+        string.push(mut fields, "\r\n")
+    }
+}
+
+/// Every combination of selected sidecar, method, If-Match, If-None-Match, If-Range and
+/// boundary Range. Content negotiation comes first (RFC 9110 §13.2.1), then §13.2.2's
+/// order: If-Match, If-None-Match, and Range with If-Range for GET alone. Tags and
+/// lengths belong to the selected representation, never to a sibling.
+@test
+fn conformance_request_combinations(
+    root: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let d = scratch(root, "request-combinations-")
+    write_app(d)
+    let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 65536)
+    let a = running.address
+    let stored: List[
+        Stored,
+    ] = [
+        Stored(
+            accept: "",
+            coding: "",
+            tag: string.from(APP_TAG),
+            other_tag: string.from(APP_GZ_TAG),
+            data: app_text(),
+        ),
+        Stored(
+            accept: "gzip, br;q=0.5",
+            coding: "gzip",
+            tag: string.from(APP_GZ_TAG),
+            other_tag: string.from(APP_BR_TAG),
+            data: app_gzip(),
+        ),
+        Stored(
+            accept: "gzip;q=0.5, br",
+            coding: "br",
+            tag: string.from(APP_BR_TAG),
+            other_tag: string.from(APP_TAG),
+            data: app_brotli(),
+        ),
+    ]
+    for item in stored {
+        let size = list.len(item.data)
+        let weak = with_tag("W/", item.tag, "")
+        // Each condition with whether it lets the request continue.
+        let matches: List[
+            (String, bool),
+        ] = [
+            ("", true),
+            (string.from(item.tag), true),
+            (string.from(item.other_tag), false),
+            (string.from(weak), false),
+        ]
+        let none_matches: List[
+            (String, bool),
+        ] = [("", true), (string.from(item.other_tag), true), (string.from(weak), false)]
+        let if_ranges: List[
+            (String, bool),
+        ] = [("", true), (string.from(item.tag), true), (string.from(item.other_tag), false)]
+        let ranges = range_cases(size)
+        for method in ["GET", "HEAD"] {
+            for (if_match, match_ok) in matches {
+                for (if_none, none_ok) in none_matches {
+                    for (if_range, range_ok) in if_ranges {
+                        for range in ranges {
+                            let mut fields = string.new()
+                            add_field(mut fields, "Accept-Encoding", item.accept)
+                            add_field(mut fields, "If-Match", if_match)
+                            add_field(mut fields, "If-None-Match", if_none)
+                            add_field(mut fields, "If-Range", if_range)
+                            add_field(mut fields, "Range", range.value)
+                            let selection = if method == "GET" && range_ok {
+                                range.selection
+                            } else {
+                                Ignored
+                            }
+                            let (code, first, end) = if !match_ok {
+                                (412u16, 0u64, 0u64)
+                            } else if !none_ok {
+                                (304u16, 0u64, 0u64)
+                            } else {
+                                match selection {
+                                    Ignored => (200u16, 0u64, size),
+                                    Part(first, end) => (206u16, first, end),
+                                    Unsatisfiable => (416u16, 0u64, 0u64),
+                                }
+                            }
+                            let mut content_range = string.new()
+                            if code == 206 {
+                                string.push(mut content_range, "bytes \(first)-\(end - 1)/\(size)")
+                            } else if code == 416 {
+                                string.push(mut content_range, "bytes */\(size)")
+                            }
+                            let r = exchange(n, c, a, method, "/app.js", fields)
+                            let body_end = if method == "HEAD" {
+                                first
+                            } else {
+                                end
+                            }
+                            let payload = list.slice(item.data, first, body_end)
+                            let sent = code == 200 || code == 206
+                            holds(
+                                status(r) == code
+                                    && body(r) == payload
+                                    && field_is(r, "Vary", "Accept-Encoding")
+                                    && field_is(r, "Content-Range", content_range)
+                                    && (code == 416 || field_is(r, "ETag", item.tag))
+                                    && (
+                                        !sent
+                                            || field_is(r, "Content-Encoding", item.coding)
+                                                && field_is(
+                                                    r,
+                                                    "Content-Length",
+                                                    decimal(end - first),
+                                                )
+                                    ), "\(method) expected \(code), got \(status(r)):\n\(fields)",
+                            )?
+                        }
+                    }
+                }
+            }
+        }
+    }
+    finish(take running)
+    Ok(())
+}

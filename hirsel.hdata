@@ -33,6 +33,8 @@ pkg_v1.Package(
             ("site_laws.hirsel", "laws"),
             ("sidecar_laws.hirsel", "laws"),
             ("replace_laws.hirsel", "laws"),
+            ("path_laws.hirsel", "laws"),
+            ("request_laws.hirsel", "laws"),
         ],
         root_limit: Some(134217728),
         grants: [

@@ -185,7 +185,10 @@ checks each binding refusal and the drift of a sibling or an original after the
 build. `conformance_laws.hirsel` holds the `Accept-Encoding`
 and precondition tables. `replace_laws.hirsel` replaces files by rename, with an unchanged
 size and modification time and under concurrent ranged, conditional and compressed
-requests.
+requests. `path_laws.hirsel` maps every pair of a table of encoded names, inside and
+outside a mount, and checks that symbolic links are refused, using a simulated
+filesystem. `request_laws.hirsel` combines each sidecar with GET and HEAD, `If-Match`,
+`If-None-Match`, `If-Range` and boundary ranges.
 
 ## License
 

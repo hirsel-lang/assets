@@ -1,0 +1,521 @@
+// Path mapping of mounted assets and live sites: which decoded segment names reach a file,
+// which reach the SPA shell, and which are refused, with symbolic links never followed.
+/// Sends a raw HTTP/1.1 request with arbitrary target/header bytes over loopback.
+fn exchange_raw(
+    n: Net,
+    c: Clock,
+    address: Addr,
+    method: Bytes,
+    target: Bytes,
+    fields: Bytes,
+) -> Reply waits {
+    let mut ask: Bytes = list.with_capacity(
+        list.len(method) + list.len(target) + list.len(fields) + 64,
+    )
+    list.extend(mut ask, method)
+    list.push(mut ask, b' ')
+    list.extend(mut ask, target)
+    list.extend(mut ask, b" HTTP/1.1\r\nHost: a\r\nConnection: close\r\n")
+    list.extend(mut ask, fields)
+    list.extend(mut ask, b"\r\n")
+    let (r, w) = net.split(result.unwrap(host.connect(n, address, Never)))
+    let mut input = take r
+    let mut output = take w
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 20000))
+    let mut sent: u64 = 0
+    while sent < list.len(ask) {
+        let count = match host.send_pair(
+            mut output,
+            list.slice(ask, sent, list.len(ask)),
+            b"",
+            until,
+        ) {
+            Ok(k) => k,
+            Error(_) => break,
+        }
+        if count == 0 {
+            break
+        }
+        sent += count
+    }
+    let mut wire: Bytes = list.with_capacity(131072)
+    let mut head = std.http1.head()
+    loop {
+        let room = list.capacity(wire) - list.len(wire)
+        if room == 0 {
+            break
+        }
+        let got = match host.recv_bounded(mut input, mut wire, room, until) {
+            Ok(k) => k,
+            Error(_) => break,
+        }
+        if got == 0 {
+            break
+        }
+    }
+    if std.http1.response(wire, mut head) != Complete {
+        fail("no complete response head")
+    }
+    Reply(wire: take wire, head: take head)
+}
+
+fn contains_bytes(haystack: Bytes, needle: Bytes) -> bool noalloc {
+    let h = list.len(haystack)
+    let n = list.len(needle)
+    if n == 0 {
+        return true
+    }
+    if n > h {
+        return false
+    }
+    for i in 0u64 .. h - n + 1 {
+        if list.slice(haystack, i, i + n) == needle {
+            return true
+        }
+    }
+    false
+}
+
+fn make_symlink(d: Dir, name: Bytes, target: Bytes) waits {
+    let comp = result.unwrap(std.dir.component(std.http.copy_bytes(name)))
+    result.unwrap(std.dir.create_link(d, comp, target))
+}
+
+fn assert_symlink_refused(d: Dir, label: String) -> Result[(), ()] waits {
+    match assets.from_dir(d, list.new(), InPlace) {
+        Error(AssetSymlink(_)) => Ok(()),
+        Ok(_) => fail("from_dir accepted symlink tree: \(label)"),
+        Error(_) => fail("from_dir returned non-AssetSymlink error for symlink tree: \(label)"),
+    }
+}
+
+type NameKind: key = Refused | Plain | Dotted | Empty
+
+/// Encoded segments with what their decoded name is under README's contract. Decoding
+/// happens once, so `%252f` is the ordinary name `%2f`. A Plain name can be an SPA route,
+/// a Dotted one has an extension or a leading dot and cannot, and an Empty one is legal
+/// only as the trailing slash.
+fn names() -> List[(Bytes, NameKind)] {
+    [
+        (b"..", Refused),
+        (b".", Refused),
+        (b"%2e%2E", Refused),
+        (b"%2e", Refused),
+        (b"%2f", Refused),
+        (b"%5C", Refused),
+        (b"\\", Refused),
+        (b"%00", Refused),
+        (b"%c0%af", Refused),
+        (b"%fe%ff", Refused),
+        (b"", Empty),
+        (b"%252e%252e", Plain),
+        (b"%252f", Plain),
+        (b"%255c", Plain),
+        (b"%2500", Plain),
+        (b"sub", Plain),
+        (b"route", Plain),
+        (b"secret.txt", Dotted),
+        (b"ok.txt", Dotted),
+        (b"app.js.gz", Dotted),
+        (b".hirsel-codings", Dotted),
+        (b".env", Dotted),
+    ]
+}
+
+fn joined(prefix: Bytes, first: Bytes, second: Bytes) -> Bytes {
+    let mut out = std.http.copy_bytes(prefix)
+    list.push(mut out, b'/')
+    list.extend(mut out, first)
+    list.push(mut out, b'/')
+    list.extend(mut out, second)
+    take out
+}
+
+/// The body for /first/second beneath the mount, or None when it is a miss.
+fn mapped(first: (Bytes, NameKind), second: (Bytes, NameKind)) -> Option[Bytes] {
+    let (first_name, first_kind) = first
+    let (second_name, second_kind) = second
+    if first_name == b"sub" && second_name == b"ok.txt" {
+        return Some(b"public-ok")
+    }
+    if first_kind == Refused || first_kind == Empty || second_kind == Refused {
+        return None
+    }
+    // A trailing slash leaves the first name last.
+    let last = if second_kind == Empty {
+        first_kind
+    } else {
+        second_kind
+    }
+    if last == Plain {
+        Some(b"SPA-SHELL")
+    } else {
+        None
+    }
+}
+
+fn bad_site_finder(path: Bytes) -> Option[assets.SiteAsset] {
+    if path == b"/outside-dotdot" {
+        return Some(assets.SiteAsset(name: "../secret.txt", content_type: "text/plain"))
+    }
+    if path == b"/outside-abs" {
+        return Some(assets.SiteAsset(name: "/etc/passwd", content_type: "text/plain"))
+    }
+    if path == b"/outside-empty" {
+        return Some(assets.SiteAsset(name: "a//b.txt", content_type: "text/plain"))
+    }
+    if path == b"/outside-nul" {
+        return Some(assets.SiteAsset(name: "a\0b.txt", content_type: "text/plain"))
+    }
+    if path == b"/ok" {
+        return Some(assets.SiteAsset(name: "ok.txt", content_type: "text/plain"))
+    }
+    None
+}
+
+/// Links are refused at build and not followed when they replace an indexed file or a
+/// live site's files. Each mounted path reaches the file or shell its decoded names spell.
+@test
+fn conformance_path_mapping(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let (
+        d,
+        disk,
+    ) = result
+        .unwrap(std.sim.fs.mount_with_rights(
+        tasks,
+        c,
+        std.sim.fs.new(),
+        [host.CreateLink],
+        65536,
+        bytes 4194304,
+    ))
+    let names = names()
+    let secret = b"OUTSIDE-THE-ROOT"
+    result.unwrap(std.file.write(d, "secret.txt", secret))
+    result.unwrap(std.dir.create_dir(d, "outside"))
+    result.unwrap(std.file.write(d, "outside/leak.txt", secret))
+    result.unwrap(std.file.write(d, "outside-codings", string.as_bytes(APP_CODINGS)))
+
+    // 1. `from_dir` refuses every symbolic link.
+    // 1a. File symlink pointing outside mount root (relative and absolute).
+    result.unwrap(std.dir.create_dir(d, "sym_rel"))
+    let sym_rel = result.unwrap(std.dir.narrow(d, "sym_rel"))
+    make_symlink(sym_rel, b"escape.txt", b"../secret.txt")
+    assert_symlink_refused(sym_rel, "relative file symlink outside root")?
+
+    result.unwrap(std.dir.create_dir(d, "sym_abs"))
+    let sym_abs = result.unwrap(std.dir.narrow(d, "sym_abs"))
+    make_symlink(sym_abs, b"escape.txt", b"/etc/passwd")
+    assert_symlink_refused(sym_abs, "absolute file symlink")?
+
+    // 1b. Directory symlink pointing outside root and to parent `..`.
+    result.unwrap(std.dir.create_dir(d, "sym_dir"))
+    let sym_dir = result.unwrap(std.dir.narrow(d, "sym_dir"))
+    make_symlink(sym_dir, b"ext", b"../outside")
+    assert_symlink_refused(sym_dir, "directory symlink outside root")?
+
+    result.unwrap(std.dir.create_dir(d, "sym_parent"))
+    let sym_parent = result.unwrap(std.dir.narrow(d, "sym_parent"))
+    make_symlink(sym_parent, b"up", b"..")
+    assert_symlink_refused(sym_parent, "parent cycle symlink")?
+
+    // 1c. Self-cycle, mutual symlink cycle, and dangling symlink.
+    result.unwrap(std.dir.create_dir(d, "sym_cycle"))
+    let sym_cycle = result.unwrap(std.dir.narrow(d, "sym_cycle"))
+    make_symlink(sym_cycle, b"a", b"b")
+    make_symlink(sym_cycle, b"b", b"a")
+    assert_symlink_refused(sym_cycle, "mutual symlink cycle")?
+
+    result.unwrap(std.dir.create_dir(d, "sym_self"))
+    let sym_self = result.unwrap(std.dir.narrow(d, "sym_self"))
+    make_symlink(sym_self, b"self", b"self")
+    assert_symlink_refused(sym_self, "self symlink cycle")?
+
+    result.unwrap(std.dir.create_dir(d, "sym_dangling"))
+    let sym_dangling = result.unwrap(std.dir.narrow(d, "sym_dangling"))
+    make_symlink(sym_dangling, b"dead.txt", b"does-not-exist")
+    assert_symlink_refused(sym_dangling, "dangling symlink")?
+
+    // 1d. Sidecar symlinks (.gz and .br) and `.hirsel-codings` symlink.
+    result.unwrap(std.dir.create_dir(d, "sym_gz"))
+    let sym_gz = result.unwrap(std.dir.narrow(d, "sym_gz"))
+    result.unwrap(std.file.write(sym_gz, "app.js", app_text()))
+    make_symlink(sym_gz, b"app.js.gz", b"../secret.txt")
+    assert_symlink_refused(sym_gz, "gzip sidecar symlink")?
+
+    result.unwrap(std.dir.create_dir(d, "sym_br"))
+    let sym_br = result.unwrap(std.dir.narrow(d, "sym_br"))
+    result.unwrap(std.file.write(sym_br, "app.js", app_text()))
+    make_symlink(sym_br, b"app.js.br", b"/etc/passwd")
+    assert_symlink_refused(sym_br, "brotli sidecar symlink")?
+
+    result.unwrap(std.dir.create_dir(d, "sym_codings"))
+    let sym_codings = result.unwrap(std.dir.narrow(d, "sym_codings"))
+    result.unwrap(std.file.write(sym_codings, "app.js", app_text()))
+    make_symlink(sym_codings, b".hirsel-codings", b"../outside-codings")
+    assert_symlink_refused(sym_codings, ".hirsel-codings symlink")?
+
+    // 2. Requests against a mounted SPA tree.
+    result.unwrap(std.dir.create_dir(d, "pub"))
+    let pub_dir = result.unwrap(std.dir.narrow(d, "pub"))
+    result.unwrap(std.dir.create_dir(pub_dir, "sub"))
+    result.unwrap(std.file.write(pub_dir, "index.html", b"INDEX-SHELL"))
+    result.unwrap(std.file.write(pub_dir, "200.html", b"SPA-SHELL"))
+    result.unwrap(std.file.write(pub_dir, "sub/ok.txt", b"public-ok"))
+    result.unwrap(std.file.write(pub_dir, "app.js", app_text()))
+    result.unwrap(std.file.write(pub_dir, "app.js.gz", app_gzip()))
+    result.unwrap(std.file.write(pub_dir, "app.js.br", app_brotli()))
+    result.unwrap(std.file.write(pub_dir, ".hirsel-codings", string.as_bytes(APP_CODINGS)))
+
+    let mounted = start(
+        n,
+        c,
+        tasks,
+        result.unwrap(assets.from_dir(pub_dir, ["mnt", "v1"], InPlace)),
+        65536,
+    )
+    let ma = mounted.address
+
+    // Non-canonical targets (dot segments, double encoding, backslashes, NUL, non-UTF-8,
+    // overlong UTF-8, trailing dots/slashes, empty segments, mount confusion, hidden/sidecar names).
+    let mut long_seg: Bytes = list.with_capacity(2200)
+    list.extend(mut long_seg, b"/mnt/v1/")
+    for _ in 0u64 .. 2048 {
+        list.push(mut long_seg, b'a')
+    }
+    list.extend(mut long_seg, b".txt")
+
+    let mut deep_path: Bytes = list.with_capacity(1200)
+    list.extend(mut deep_path, b"/mnt/v1")
+    for _ in 0u64 .. 200 {
+        list.extend(mut deep_path, b"/x")
+    }
+    list.extend(mut deep_path, b"/../secret.txt")
+
+    let structured: List[
+        Bytes,
+    ] = [
+        b"/../secret.txt",
+        b"/mnt/v1/../../../secret.txt",
+        b"/mnt/v1/..%2f..%2fsecret.txt",
+        b"/mnt/v1/%2e%2e/%2e%2e/secret.txt",
+        b"/mnt/v1/%2E%2E/%2E%2E/secret.txt",
+        b"/mnt/v1/%2e./secret.txt",
+        b"/mnt/v1/.%2e/secret.txt",
+        b"/mnt/v1/%252e%252e/%252e%252e/secret.txt",
+        b"/mnt/v1/%252e%252e%252fsecret.txt",
+        b"/mnt/v1/sub/..%5c..%5csecret.txt",
+        b"/mnt/v1/sub%5c..%5c..%5csecret.txt",
+        b"/mnt/v1/sub\\..\\..\\secret.txt",
+        b"/mnt/v1/..\\secret.txt",
+        b"/mnt/v1/sub/ok.txt%00.js",
+        b"/mnt/v1/sub/ok.txt%00",
+        b"/mnt/v1/%00",
+        b"/mnt/v1/sub//ok.txt",
+        b"/mnt/v1///sub/ok.txt",
+        b"//mnt/v1/sub/ok.txt",
+        b"/mnt/v1/sub/ok.txt/",
+        b"/mnt/v1/sub/ok.txt/.",
+        b"/mnt/v1/sub/ok.txt/..",
+        b"/mnt/v1/./sub/ok.txt",
+        b"/mnt/v1/%2e/sub/ok.txt",
+        b"/mnt/v1/%c0%afsecret.txt",
+        b"/mnt/v1/%e0%80%afsecret.txt",
+        b"/mnt/v1/%f0%80%80%afsecret.txt",
+        b"/mnt/v1/%c0%ae%c0%ae/secret.txt",
+        b"/mnt/v1/%ff%fe/secret.txt",
+        b"/mnt/v1/\xff\xfe/secret.txt",
+        b"/mnt/v1/\x80/secret.txt",
+        b"/mnt/v1/sub%2fok.txt",
+        b"/mnt/v1/sub%2Fok.txt",
+        b"/mnt/v1/.hirsel-codings",
+        b"/mnt/v1/app.js.gz",
+        b"/mnt/v1/app.js.br",
+        b"/mnt/v1/.env",
+        b"/mnt/v1/sub/.hidden",
+        b"/mnt/v10/sub/ok.txt",
+        b"/mnt/v1/C:/secret.txt",
+        b"/mnt/v1/sub/ok.txt..js",
+        b"/mnt/v1/missing.",
+        take long_seg,
+        take deep_path,
+    ]
+    for target in structured {
+        let resp = exchange_raw(n, c, ma, b"GET", target, b"")
+        let code = status(resp)
+        let b = body(resp)
+        holds(
+            (code == 400 || code == 404 || code == 414)
+                && !contains_bytes(b, secret)
+                && b != b"SPA-SHELL"
+                && b != b"INDEX-SHELL"
+                && b != b"public-ok", "status \(code) for \(std.utf8.lossy(target))",
+        )?
+    }
+
+    for first in names {
+        for second in names {
+            let (first_name, _) = first
+            let (second_name, _) = second
+            let inside = exchange_raw(
+                n,
+                c,
+                ma,
+                b"GET",
+                joined(b"/mnt/v1", first_name, second_name),
+                b"",
+            )
+            let missed = status(inside) == 400 || status(inside) == 404
+            let agrees = match mapped(first, second) {
+                Some(expected) => status(inside) == 200 && body(inside) == expected,
+                None => missed
+                    && list.len(body(inside)) < 64
+                    && !contains_bytes(body(inside), secret),
+            }
+            let shown = joined(b"", first_name, second_name)
+            holds(agrees, "status \(status(inside)) for \(std.utf8.lossy(shown))")?
+            let outside = exchange_raw(n, c, ma, b"GET", shown, b"")
+            holds(
+                status(outside) == 400 || status(outside) == 404,
+                "a path outside the mount was served",
+            )?
+        }
+    }
+
+    // 3. An indexed file replaced by a link.
+    // Replace indexed gzip sidecar with symlink to ../secret.txt falls back to the identity.
+    result.unwrap(std.file.remove(pub_dir, "app.js.gz"))
+    make_symlink(pub_dir, b"app.js.gz", b"../secret.txt")
+    let sym_sidecar = exchange(n, c, ma, "GET", "/mnt/v1/app.js", "Accept-Encoding: gzip\r\n")
+    holds(
+        status(sym_sidecar) == 200
+            && body(sym_sidecar) == app_text()
+            && field_is(sym_sidecar, "Content-Encoding", "")
+            && !contains_bytes(body(sym_sidecar), secret),
+        "linked sidecar did not fall back to identity",
+    )?
+
+    // Replace indexed identity file with symlink to ../secret.txt is a miss.
+    result.unwrap(std.file.remove(pub_dir, "app.js"))
+    make_symlink(pub_dir, b"app.js", b"../secret.txt")
+    let sym_ident = exchange(n, c, ma, "GET", "/mnt/v1/app.js", "")
+    holds(
+        status(sym_ident) == 404 && !contains_bytes(body(sym_ident), secret),
+        "a linked asset was served",
+    )?
+    finish(take mounted)
+
+    // 4. Live site and SDK paths.
+    result.unwrap(std.dir.create_dir(d, "site_root"))
+    let site_root = result.unwrap(std.dir.narrow(d, "site_root"))
+    result.unwrap(std.dir.create_dir(site_root, "web"))
+    result.unwrap(std.file.write(site_root, "web/ok.txt", b"site-ok"))
+    result.unwrap(std.dir.create_dir(site_root, "web/sdk"))
+    result.unwrap(std.dir.create_dir(site_root, "web/sdk/pkg"))
+    result
+        .unwrap(std.file.write(
+        site_root,
+        "web/sdk/pkg/modules.json",
+        b"[\"ok.js\",\"../secret.txt\",\"sym.js\"]",
+    ))
+    result.unwrap(std.file.write(site_root, "web/sdk/pkg/ok.js", b"export const ok = 1"))
+    let pkg_dir = result.unwrap(std.dir.narrow(site_root, "web/sdk/pkg"))
+    make_symlink(pkg_dir, b"sym.js", b"../../../../secret.txt")
+
+    let site = assets.Site(
+        dir: host.read_only(site_root),
+        path: "web",
+        find: bad_site_finder,
+        sdk: true,
+    )
+
+    // Sanity: valid site file and valid SDK module work.
+    let ok_site = result.unwrap(assets.respond_site(b"GET", b"/ok", site, None))
+    holds(std.http.response_status(ok_site) == 200, "valid site asset failed")?
+    let ok_sdk = result.unwrap(assets.respond_site(b"GET", b"/sdk/pkg/ok.js", site, None))
+    holds(std.http.response_status(ok_sdk) == 200, "valid sdk asset failed")?
+
+    // Finder names outside the release fail with 500.
+    for outside_target in [
+        b"/outside-dotdot",
+        b"/outside-abs",
+        b"/outside-empty",
+        b"/outside-nul",
+    ] {
+        let r = result.unwrap(assets.respond_site(b"GET", outside_target, site, None))
+        holds(
+            std.http.response_status(r) == 500,
+            "site finder path outside the release was not refused",
+        )?
+    }
+
+    // Symlinked SDK module listed in modules.json must fail 500, never 200.
+    let sym_sdk = result.unwrap(assets.respond_site(b"GET", b"/sdk/pkg/sym.js", site, None))
+    holds(std.http.response_status(sym_sdk) == 500, "symlinked SDK module was not refused")?
+
+    // Malformed and unlisted targets are misses.
+    let site_bad_targets: List[
+        Bytes,
+    ] = [
+        b"",
+        b"no-leading-slash",
+        b"/../secret.txt",
+        b"/%2e%2e/secret.txt",
+        b"/%252e%252e/secret.txt",
+        b"/sdk/pkg/../secret.txt",
+        b"/sdk/pkg/%2e%2e/secret.txt",
+        b"/sdk/pkg/..%2fsecret.txt",
+        b"/sdk/pkg/ok.js%00",
+        b"/sdk/pkg/ok.js\x00",
+        b"/sdk/pkg/ok\\js",
+        b"/sdk/pkg/ok%5cjs",
+        b"/sdk/pkg//ok.js",
+        b"/sdk/../pkg/ok.js",
+        b"/sdk/./pkg/ok.js",
+        b"/sdk/%2e%2e/ok.js",
+        b"/sdk/pkg/ok.js/",
+        b"/sdk/\xff/ok.js",
+        b"/sdk/pkg/\xff.js",
+        b"/\xff\xfe",
+        b"/a\x00b",
+    ]
+    for t in site_bad_targets {
+        let r = result.unwrap(assets.respond_site(b"GET", t, site, None))
+        let st = std.http.response_status(r)
+        holds(st == 404, "a malformed site target was not a miss")?
+    }
+    for (first_name, _) in names {
+        for (second_name, _) in names {
+            for prefix in [b"", b"/sdk/pkg"] {
+                let target = joined(prefix, first_name, second_name)
+                let r = result.unwrap(assets.respond_site(b"GET", target, site, None))
+                holds(std.http.response_status(r) == 404, "an unlisted site path was not a miss")?
+            }
+        }
+    }
+
+    // Invalid site.path configurations must always fail 500.
+    for bad_base in ["/", "/etc", "..", "../outside", "web/../outside", "web//sub", "./web"] {
+        let bad_site = assets.Site(
+            dir: host.read_only(site_root),
+            path: string.from(bad_base),
+            find: bad_site_finder,
+            sdk: true,
+        )
+        let r = result.unwrap(assets.respond_site(b"GET", b"/ok", bad_site, None))
+        holds(std.http.response_status(r) == 500, "invalid site.path was not refused")?
+    }
+
+    // Symlinked modules.json and symlinked web release directory must be refused with 500.
+    result.unwrap(std.file.remove(site_root, "web/sdk/pkg/modules.json"))
+    make_symlink(pkg_dir, b"modules.json", b"../../../../secret.txt")
+    let sym_inv = result.unwrap(assets.respond_site(b"GET", b"/sdk/pkg/ok.js", site, None))
+    holds(std.http.response_status(sym_inv) == 500, "symlinked modules.json was not refused")?
+
+    result.unwrap(std.dir.remove_all(site_root, "web"))
+    make_symlink(site_root, b"web", b"../outside")
+    let sym_release = result.unwrap(assets.respond_site(b"GET", b"/ok", site, None))
+    holds(std.http.response_status(sym_release) == 500, "symlinked release dir was not refused")?
+    let _ = result.unwrap(task.join(take disk))
+    Ok(())
+}
