@@ -227,17 +227,7 @@ fn read_codings(root: Dir) -> Result[Bindings, BuildError] waits {
 }
 
 fn entity_tag(digest: Inline[u8, 32]) -> String {
-    let mut tag: Bytes = list.with_capacity(66)
-    list.push(mut tag, b'"')
-    std.hex.append_from(
-        mut tag,
-        32,
-        scoped fn(i: u64) -> u8 {
-            digest[i]
-        },
-    )
-    list.push(mut tag, b'"')
-    result.unwrap(string.from_utf8(take tag))
+    quoted(std.sha256.hex_of(digest))
 }
 
 fn fingerprint(name: String, tag: String) -> String {

@@ -336,19 +336,7 @@ fn served(
 ) -> Option[Bytes] waits {
     let mut expected: Bytes = list.new()
     result.unwrap(std.file.read(d, mut expected, name))
-    let mut hash = sha256.start()
-    sha256.add(mut hash, expected, 0, list.len(expected))
-    let digest = sha256.finish(hash)
-    let mut tag: Bytes = list.with_capacity(66)
-    list.push(mut tag, b'"')
-    std.hex.append_from(
-        mut tag,
-        32,
-        scoped fn(i: u64) -> u8 {
-            digest[i]
-        },
-    )
-    list.push(mut tag, b'"')
+    let tag = string.into_bytes("\"\(std.sha256.hex(expected))\"")
     let r = exchange(n, c, address, "GET", asset_path, "")
     if status(r) != 200
         || body(r) != expected

@@ -4,18 +4,7 @@
 // std.flate as an independent gzip decoder.
 
 fn hex_digest(data: Bytes) -> String {
-    let mut hash = sha256.start()
-    sha256.add(mut hash, data, 0, list.len(data))
-    let digest = sha256.finish(hash)
-    let mut out: Bytes = list.with_capacity(64)
-    std.hex.append_from(
-        mut out,
-        32,
-        scoped fn(i: u64) -> u8 {
-            digest[i]
-        },
-    )
-    result.unwrap(string.from_utf8(take out))
+    std.sha256.hex(data)
 }
 
 /// Writes the binding file for (coding, identity path) rows from the bytes on disk.
