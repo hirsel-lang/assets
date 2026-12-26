@@ -91,21 +91,22 @@ pub type BuildError =
 /// It is never indexed or served.
 pub const CODINGS_FILE: String = ".hirsel-codings"
 
-const CODINGS_HEADER: String = "hirsel-codings 1"
+const CODINGS_HEADER: String = "hirsel-codings 1\n"
 
-/// One row: the sidecar's path and the quoted SHA-256 of the identity and sidecar bytes.
+/// One row of the file's text: where its identity digest starts, where its line ends,
+/// the sidecar suffix, and whether a sidecar on disk consumed it.
 type Binding {
-    sidecar: String,
-    identity_tag: String,
-    sidecar_tag: String
+    at: u64,
+    end: u64,
+    suffix: String,
+    used: bool
 }
 
-/// Rows in file order; `index` maps a sidecar path to its row and `used` marks rows
-/// a sidecar on disk consumed.
+/// Rows in file order; `index` maps a sidecar path to its row.
 type Bindings {
+    text: String,
     rows: List[Binding],
-    index: Map[String, u64],
-    used: List[bool]
+    index: Map[String, u64]
 }
 
 fn lower_hex(b: Bytes) -> bool noalloc {
@@ -131,35 +132,37 @@ fn quoted(hex: String) -> String {
 
 /// One record: `<br|gzip> <identity-sha256> <sidecar-sha256> <identity-path>`, lowercase
 /// hex, single spaces, the path last so it may hold spaces but no control byte.
-fn binding(line: String) -> Option[Binding] {
-    let raw = string.as_bytes(line)
-    let (suffix, at) = if string.starts_with(line, "br ") {
-        (".br", 3u64)
+fn binding(text: String, from: u64, end: u64) -> Option[Binding] {
+    let raw = string.as_bytes(text)
+    let line = string.slice(text, from, end)
+    let (take suffix, at) = if string.starts_with(line, "br ") {
+        (".br", from + 3)
     } else if string.starts_with(line, "gzip ") {
-        (".gz", 5u64)
+        (".gz", from + 5)
     } else {
         return None
     }
-    let n = list.len(raw)
-    if n < at + 132
+    if end < at + 132
         || raw[at + 64] != b' '
         || raw[at + 129] != b' '
         || !lower_hex(list.slice(raw, at, at + 64))
         || !lower_hex(list.slice(raw, at + 65, at + 129)) {
         return None
     }
-    for i in at + 130 .. n {
+    for i in at + 130 .. end {
         if raw[i] < 0x20 || raw[i] == 0x7f {
             return None
         }
     }
-    let mut sidecar = string.from(string.slice(line, at + 130, n))
-    string.push(mut sidecar, suffix)
-    Some(Binding(
-        sidecar: take sidecar,
-        identity_tag: quoted(string.from(string.slice(line, at, at + 64))),
-        sidecar_tag: quoted(string.from(string.slice(line, at + 65, at + 129))),
-    ))
+    Some(Binding(at, end, suffix: take suffix, used: false))
+}
+
+fn sidecar_path(text: String, row: Binding) -> String {
+    let path = string.slice(text, row.at + 130, row.end)
+    let mut sidecar = string.with_capacity(string.byte_len(path) + 3)
+    string.push(mut sidecar, path)
+    string.push(mut sidecar, row.suffix)
+    take sidecar
 }
 
 /// Parses the canonical binding file: the header line, then records in strictly
@@ -172,42 +175,41 @@ fn parse_codings(take raw: Bytes) -> Result[Bindings, BuildError] {
     if end == 0 || !string.ends_with(text, "\n") {
         return Error(BadCodings(0))
     }
-    let mut bindings = Bindings(rows: list.new(), index: map.new(), used: list.new())
-    let mut line_no = 0u64
-    let mut at = 0u64
-    let mut previous = string.new()
-    while at < end {
-        let Some(cut) = string.find(text, at, "\n") else {
-            return Error(BadCodings(line_no + 1))
-        }
-        line_no += 1
-        let line = string.from(string.slice(text, at, cut))
-        at = cut + 1
-        if line_no == 1 {
-            if line != CODINGS_HEADER {
-                return Error(BadCodings(1))
-            }
-            continue
-        }
-        if line_no > 2 && order.compare(previous, line) != Less {
-            return Error(BadCodings(line_no))
-        }
-        let Some(take row) = binding(line) else {
-            return Error(BadCodings(line_no))
-        }
-        if map.contains(bindings.index, row.sidecar) {
-            return Error(BadCodings(line_no))
-        }
-        map.insert(mut bindings.index, string.from(row.sidecar), list.len(bindings.rows))
-        list.push(mut bindings.rows, take row)
-        list.push(mut bindings.used, false)
-        previous = take line
+    if !string.starts_with(text, CODINGS_HEADER) {
+        return Error(BadCodings(1))
     }
-    Ok(take bindings)
+    let mut rows: List[Binding] = list.new()
+    let mut index: Map[String, u64] = map.new()
+    let mut line_no = 1u64
+    let mut previous = 0u64
+    let mut at = string.byte_len(CODINGS_HEADER)
+    while at < end {
+        line_no += 1
+        let Some(cut) = string.find(text, at, "\n") else {
+            return Error(BadCodings(line_no))
+        }
+        if line_no > 2
+            && order.compare(string.slice(text, previous, at - 1), string.slice(text, at, cut))
+                != Less {
+            return Error(BadCodings(line_no))
+        }
+        let Some(take row) = binding(text, at, cut) else {
+            return Error(BadCodings(line_no))
+        }
+        let sidecar = sidecar_path(text, row)
+        if map.contains(index, sidecar) {
+            return Error(BadCodings(line_no))
+        }
+        map.insert(mut index, take sidecar, list.len(rows))
+        list.push(mut rows, take row)
+        previous = at
+        at = cut + 1
+    }
+    Ok(Bindings(text: take text, rows: take rows, index: take index))
 }
 
 fn read_codings(root: Dir) -> Result[Bindings, BuildError] waits {
-    let empty = Bindings(rows: list.new(), index: map.new(), used: list.new())
+    let empty = Bindings(text: string.new(), rows: list.new(), index: map.new())
     match std.dir.stat(root, CODINGS_FILE) {
         Ok(Stat(kind: File, ..)) => {},
         Error(NotFound) => return Ok(take empty),
@@ -353,10 +355,12 @@ fn add_sidecar(
                 return Error(StaleSidecar(take sidecar))
             }
             let bound = bindings.rows[row]
-            if bound.identity_tag != identity.etag || bound.sidecar_tag != encoded.etag {
+            if quoted(string.slice(bindings.text, bound.at, bound.at + 64)) != identity.etag
+                || quoted(string.slice(bindings.text, bound.at + 65, bound.at + 129))
+                    != encoded.etag {
                 return Error(StaleSidecar(take sidecar))
             }
-            let _ = list.set(mut bindings.used, row, true)
+            bindings.rows[row].used = true
             list.push(mut formats, take encoded)
         },
         Error(NotFound) => {},
@@ -463,8 +467,8 @@ pub fn from_dir(
         )
     }
     for i in 0u64 .. list.len(bindings.rows) {
-        if !bindings.used[i] {
-            return Error(StaleSidecar(string.from(bindings.rows[i].sidecar)))
+        if !bindings.rows[i].used {
+            return Error(StaleSidecar(sidecar_path(bindings.text, bindings.rows[i])))
         }
     }
     let index_html = root_index(paths, "index.html")
