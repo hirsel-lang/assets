@@ -190,7 +190,20 @@ fn site_sdk_inventory(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), (
         || status(site_exchange(n, c, tasks, disabled, "GET", "/sdk/lib/nested/code.js")) != 404 {
         fail("the site served an SDK file without an eligible method or enabled mount")
     }
-    result.unwrap(std.file.write(d, "sdk/lib/modules.json", b"[\"unlisted.js\",]"))
-    let broken = site_exchange(n, c, tasks, site, "GET", "/sdk/lib/unlisted.js")
-    holds(status(broken) == 500 && body(broken) == b"", "a malformed inventory selected a file")
+    let inventory = "sdk/lib/modules.json"
+    for malformed in [b"[\"unlisted.js\",]", b"[\"unlisted.js\",null]", b"[\"unlisted.js\"]0"] {
+        result.unwrap(std.file.write(d, inventory, malformed))
+        let broken = site_exchange(n, c, tasks, site, "GET", "/sdk/lib/unlisted.js")
+        if status(broken) != 500 || body(broken) != b"" {
+            fail("a match hid a malformed inventory")
+        }
+    }
+    result.unwrap(std.file.write(d, inventory, b"[\"other.js\",\"unlisted\\u002ejs\"]"))
+    let added = site_exchange(n, c, tasks, site, "GET", "/sdk/lib/unlisted.js")
+    result.unwrap(std.file.write(d, inventory, b"[\"other.js\",\"replaced\\u002ejs\"]"))
+    let removed = site_exchange(n, c, tasks, site, "GET", "/sdk/lib/unlisted.js")
+    holds(
+        status(added) == 200 && body(added) == b"private" && status(removed) == 404,
+        "the site missed an escaped module name or retained it after an inventory rewrite",
+    )
 }

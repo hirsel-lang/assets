@@ -45,19 +45,29 @@ fn safe_module_path(path: String, slash: bool) -> bool noalloc {
     substantive
 }
 
-fn read_modules(text: String, mut cursor: std.json.Cursor) -> Result[List[String], std.json.Error] {
-    let mut modules: List[String] = list.new()
-    std.json.list_of(
-        mut modules,
+fn lists_module(text: String, module: String) -> Result[bool, std.json.Error] {
+    std.json.decode(
         text,
-        mut cursor,
-        fn(s: String, mut c: std.json.Cursor) -> Result[String, std.json.Error] {
-            let mut module = string.new()
-            std.json.read_string(mut module, s, mut c)?
-            Ok(take module)
+        scoped fn(s: String, mut cursor: std.json.Cursor) -> Result[bool, std.json.Error] {
+            let mut found = false
+            let mut name = string.new()
+            std.json.visit_array(
+                s,
+                mut cursor,
+                scoped fn(
+                    _: u64,
+                    input: String,
+                    mut c: std.json.Cursor,
+                ) -> Result[std.json.VisitControl, std.json.Error] {
+                    string.truncate(mut name, 0)
+                    std.json.read_string(mut name, input, mut c)?
+                    found = found || name == module
+                    Ok(Continue)
+                },
+            )?
+            Ok(found)
         },
-    )?
-    Ok(take modules)
+    )
 }
 
 fn sdk_asset(root: Dir, base: String, path: Bytes) -> Result[Option[SiteAsset], ()] waits {
@@ -94,12 +104,9 @@ fn sdk_asset(root: Dir, base: String, path: Bytes) -> Result[Option[SiteAsset], 
         Error(ReadError(Io(NotFound))) => return Ok(None),
         Error(_) => return Error(()),
     }
-    let modules = std.json.decode(text, read_modules) ?=> |_| ()
-    for name in modules {
-        if name == module {
-            std.path.join(mut folder, module) ?=> |_| ()
-            return Ok(Some(SiteAsset(name: take folder, content_type)))
-        }
+    if lists_module(text, module) ?=> |_| () {
+        std.path.join(mut folder, module) ?=> |_| ()
+        return Ok(Some(SiteAsset(name: take folder, content_type)))
     }
     Ok(None)
 }
