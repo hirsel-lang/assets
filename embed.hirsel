@@ -1,0 +1,482 @@
+//! Build deterministic Hirsel modules from binary assets. Only reads and writes need a Dir.
+
+pub type Compression: key = Raw | Zlib | Zstd
+
+pub type Visibility: key = Public | Private
+
+pub type Constant = U32(u32) | U64(u64) | Text(String)
+
+pub type BuildError =
+    InvalidName(String)
+    | ReservedName(String)
+    | DuplicateName(String)
+    | InvalidComment
+    | InvalidPath(String)
+    | NotFile(String)
+    | Walk(std.dir.WalkError)
+    | Access(String, IoError)
+    | Read(String, std.file.BoundedReadError)
+    | Write(String, std.failure.Failure[std.file.ReplaceError])
+
+pub type DecodeError =
+    Base64(std.base64.DecodeError)
+    | Inflate(std.flate.Error)
+    | Zstandard(std.zstd.Error)
+    | WrongLength(expected: u64, actual: u64)
+
+pub fn sha256_hex(data: Bytes) -> String {
+    std.sha256.hex(data)
+}
+
+fn exact(take data: Bytes, expected: u64) -> Result[Bytes, DecodeError] {
+    if list.len(data) != expected {
+        return Error(WrongLength(expected: expected, actual: list.len(data)))
+    }
+    Ok(take data)
+}
+
+pub fn decode_base64(text: String, expected: u64) -> Result[Bytes, DecodeError] {
+    let data = std.base64.decode_to_bytes(text) ?=> Base64
+    exact(take data, expected)
+}
+
+pub fn decode_zlib(text: String, expected: u64) -> Result[Bytes, DecodeError] {
+    let compressed = std.base64.decode_to_bytes(text) ?=> Base64
+    let mut data: Bytes = list.new()
+    std.flate.decode(mut data, Zlib, compressed, expected) ?=> Inflate
+    exact(take data, expected)
+}
+
+pub fn decode_zstd(text: String, expected: u64) -> Result[Bytes, DecodeError] {
+    let compressed = std.base64.decode_to_bytes(text) ?=> Base64
+    let mut data: Bytes = list.new()
+    std.zstd.decode(mut data, compressed, expected, order.max(expected, 262144u64)) ?=> Zstandard
+    exact(take data, expected)
+}
+
+type Blob {
+    compression: Compression,
+    raw: u64,
+    stored: u64,
+    digest: String,
+    text: String
+}
+
+type Item =
+    Value(Constant, Visibility)
+    | Required(Blob)
+    | Optional(Option[Blob])
+    | Dispatch(Blob, Blob)
+
+pub opaque type Bundle {
+    visibility: Visibility,
+    lookup: bool,
+    comments: List[String],
+    items: Map[String, Item]
+}
+
+/// Visibility applies to accessors and the optional get(name) function.
+pub fn bundle(visibility: Visibility, lookup: bool) -> Bundle {
+    Bundle(visibility, lookup, comments: list.new(), items: map.new())
+}
+
+fn identifier(name: String) -> bool noalloc {
+    let b = string.as_bytes(name)
+    if list.len(b) == 0
+        || list.len(b) > 64
+        || int.is_ascii_digit(b[0])
+        || name == "_"
+        || std.ident.is_keyword(name) {
+        return false
+    }
+    for c in b {
+        if c != b'_' && !int.is_ascii_alnum(c) {
+            return false
+        }
+    }
+    true
+}
+
+fn available(b: Bundle, name: String) -> Result[(), BuildError] {
+    if !identifier(name) {
+        return Error(InvalidName(string.from(name)))
+    }
+    if option.is_some(map.get(b.items, name)) {
+        return Error(DuplicateName(string.from(name)))
+    }
+    if b.lookup && (name == "get" || name == "name") {
+        return Error(ReservedName(string.from(name)))
+    }
+    match name {
+        "assets"
+            | "result"
+            | "Some"
+            | "None"
+            | "Bytes"
+            | "Option"
+            | "String"
+            | "bool"
+            | "u32"
+            | "u64" => Error(ReservedName(string.from(name))),
+        _ => Ok(()),
+    }
+}
+
+fn control(n: u32) -> bool noalloc {
+    n < 32
+        || n == 127
+        || n == 0x061C
+        || n == 0x200E
+        || n == 0x200F
+        || (n >= 0x202A && n <= 0x202E)
+        || (n >= 0x2066 && n <= 0x2069)
+}
+
+/// Add one line without the leading comment marker.
+pub fn add_provenance(mut b: Bundle, line: String) -> Result[(), BuildError] {
+    if line == "" {
+        return Error(InvalidComment)
+    }
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(line, at) {
+        if control(char.to_u32(c)) {
+            return Error(InvalidComment)
+        }
+        at = next
+    }
+    list.push(mut b.comments, string.from(line))
+    Ok(())
+}
+
+pub fn add_constant(
+    mut b: Bundle,
+    name: String,
+    take value: Constant,
+    visibility: Visibility,
+) -> Result[(), BuildError] {
+    available(b, name)?
+    map.insert(mut b.items, string.from(name), Value(take value, visibility))
+    Ok(())
+}
+
+fn blob(data: Bytes, compression: Compression) -> Blob {
+    let mut packed: Bytes = list.new()
+    match compression {
+        Raw => {},
+        Zlib => std.flate.encode(mut packed, Zlib, data, option.unwrap(std.flate.checked_level(9))),
+        Zstd => std.zstd.encode(mut packed, data, option.unwrap(std.zstd.checked_level(3))),
+    }
+    let payload = if compression == Raw {
+        view data
+    } else {
+        view packed
+    }
+    Blob(
+        compression,
+        raw: list.len(data),
+        stored: list.len(payload),
+        digest: sha256_hex(data),
+        text: std.base64.encode_string(payload),
+    )
+}
+
+pub fn add(
+    mut b: Bundle,
+    name: String,
+    data: Bytes,
+    compression: Compression,
+) -> Result[(), BuildError] {
+    available(b, name)?
+    map.insert(mut b.items, string.from(name), Required(blob(data, compression)))
+    Ok(())
+}
+
+pub fn add_optional(
+    mut b: Bundle,
+    name: String,
+    data: Option[Bytes],
+    compression: Compression,
+) -> Result[(), BuildError] {
+    available(b, name)?
+    let item = match data {
+        None => Optional(None),
+        Some(value) => Optional(Some(blob(value, compression))),
+    }
+    map.insert(mut b.items, string.from(name), take item)
+    Ok(())
+}
+
+/// Emit name(alternate: bool). The alternate is stored raw, for example a shader entry name.
+pub fn add_dispatch(
+    mut b: Bundle,
+    name: String,
+    data: Bytes,
+    compression: Compression,
+    alternate: Bytes,
+) -> Result[(), BuildError] {
+    available(b, name)?
+    map.insert(
+        mut b.items,
+        string.from(name),
+        Dispatch(blob(data, compression), blob(alternate, Raw)),
+    )
+    Ok(())
+}
+
+fn check_path(path: String) -> Result[(), BuildError] {
+    if !std.path.is_valid(path) {
+        return Error(InvalidPath(string.from(path)))
+    }
+    for c in string.as_bytes(path) {
+        if c < 32 || c == 127 || c == b'\\' || c == b':' {
+            return Error(InvalidPath(string.from(path)))
+        }
+    }
+    Ok(())
+}
+
+fn read_file(d: Dir, path: String, max_bytes: u64) -> Result[Bytes, BuildError] waits {
+    check_path(path)?
+    let stat = std.dir.stat(d, path) ?=> |e| Access(string.from(path), e)
+    if let File = stat.kind {
+        let mut data: Bytes = list.new()
+        std.file.read_bounded(d, mut data, path, max_bytes) ?=> |e| Read(string.from(path), e)
+        return Ok(take data)
+    }
+    Error(NotFile(string.from(path)))
+}
+
+pub fn add_file(
+    mut b: Bundle,
+    name: String,
+    d: Dir,
+    path: String,
+    compression: Compression,
+    max_bytes: u64,
+) -> Result[(), BuildError] waits {
+    available(b, name)?
+    let data = read_file(d, path, max_bytes)?
+    map.insert(mut b.items, string.from(name), Required(blob(data, compression)))
+    Ok(())
+}
+
+fn file_name(prefix: String, path: String) -> String {
+    let mut name = string.from(prefix)
+    string.push(mut name, "_")
+    for c in string.as_bytes(path) {
+        if int.is_ascii_alnum(c) {
+            string.push_char(mut name, option.unwrap(char.from_u32(int.widen(c))))
+        } else {
+            string.push(mut name, "_")
+        }
+    }
+    take name
+}
+
+/// Walk the supplied root. The byte limit covers all files together. No entries are added on error.
+pub fn add_dir(
+    mut b: Bundle,
+    prefix: String,
+    d: Dir,
+    compression: Compression,
+    max_bytes: u64,
+) -> Result[(), BuildError] waits {
+    if !identifier(prefix) {
+        return Error(InvalidName(string.from(prefix)))
+    }
+    let mut pending: Map[String, Item] = map.new()
+    let mut remaining = max_bytes
+    let mut walk = std.dir.walk(d, None)
+    while let Some(take entry) = std.dir.next(mut walk) ?=> Walk {
+        match entry.kind {
+            Directory => continue,
+            File => {},
+            _ => return Error(NotFile(string.from(entry.name))),
+        }
+        let name = file_name(prefix, entry.name)
+        available(b, name)?
+        if option.is_some(map.get(pending, name)) {
+            return Error(DuplicateName(take name))
+        }
+        let data = read_file(d, entry.name, remaining)?
+        remaining -= list.len(data)
+        map.insert(mut pending, take name, Required(blob(data, compression)))
+    }
+    for take (take name, take item) in take pending {
+        map.insert(mut b.items, take name, take item)
+    }
+    Ok(())
+}
+
+fn modifier(visibility: Visibility) -> String {
+    if visibility == Public {
+        "pub "
+    } else {
+        ""
+    }
+}
+
+fn literal(value: String) -> String {
+    let mut out = string.new()
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(value, at) {
+        let n = char.to_u32(c)
+        if c == '"' || c == '\\' {
+            string.push(mut out, "\\")
+            string.push_char(mut out, c)
+        } else if n < 32 || n >= 127 {
+            string.push(mut out, "\\u{\(n:x)}")
+        } else {
+            string.push_char(mut out, c)
+        }
+        at = next
+    }
+    take out
+}
+
+fn assignment(mut out: String, prefix: String, indent: String, value: String, quoted: bool) {
+    string.push(mut out, prefix)
+    let quote = if quoted {
+        "\""
+    } else {
+        ""
+    }
+    let width = string.byte_len(prefix) + 1 + string.byte_len(value) + 2 * string.byte_len(quote)
+    if width > 100 {
+        string.push(mut out, "\n\(indent)    ")
+    } else {
+        string.push(mut out, " ")
+    }
+    string.push(mut out, quote)
+    string.push(mut out, value)
+    string.push(mut out, quote)
+    string.push(mut out, "\n")
+}
+
+fn constant(mut out: String, name: String, value: Constant, visibility: Visibility) {
+    let prefix = "\(modifier(visibility))const \(name): "
+    match value {
+        U32(n) => assignment(mut out, "\(prefix)u32 =", "", "\(n)u32", false),
+        U64(n) => assignment(mut out, "\(prefix)u64 =", "", "\(n)u64", false),
+        Text(s) => assignment(mut out, "\(prefix)String =", "", literal(s), true),
+    }
+}
+
+fn metadata(mut out: String, name: String, value: Blob) {
+    let codec = match value.compression {
+        Raw => "raw",
+        Zlib => "zlib",
+        Zstd => "zstd",
+    }
+    string.push(
+        mut out, "// \(name) raw=\(value.raw) stored=\(value.stored) codec=\(codec) sha256:\(value.digest)\n",
+    )
+}
+
+fn decode(mut out: String, value: Blob, indent: String, before: String, after: String) {
+    let codec = match value.compression {
+        Raw => "base64",
+        Zlib => "zlib",
+        Zstd => "zstd",
+    }
+    assignment(mut out, "\(indent)let text =", indent, value.text, true)
+    string.push(
+        mut out, "\(indent)\(before)result.unwrap(assets.embed.decode_\(codec)(text, \(value.raw)u64))\(after)\n",
+    )
+}
+
+fn accessor(
+    mut header: String,
+    mut out: String,
+    mut lookup: String,
+    b: Bundle,
+    name: String,
+    item: Item,
+) {
+    string.push(mut out, "\n")
+    let prefix = "\(modifier(b.visibility))fn \(name)"
+    let call = match item {
+        Value(value, visibility) => {
+            constant(mut out, name, value, visibility)
+            return
+        },
+        Required(value) => {
+            metadata(mut header, name, value)
+            string.push(mut out, "\(prefix)() -> Bytes {\n")
+            decode(mut out, value, "    ", "", "")
+            "Some(\(name)())"
+        },
+        Optional(value) => {
+            string.push(mut out, "\(prefix)() -> Option[Bytes] {\n")
+            match value {
+                None => {
+                    string.push(mut header, "// \(name) absent\n")
+                    string.push(mut out, "    None\n")
+                },
+                Some(data) => {
+                    metadata(mut header, name, data)
+                    decode(mut out, data, "    ", "Some(", ")")
+                },
+            }
+            "\(name)()"
+        },
+        Dispatch(primary, alternate) => {
+            metadata(mut header, name, primary)
+            metadata(mut header, "\(name) (alternate)", alternate)
+            string.push(mut out, "\(prefix)(alternate: bool) -> Bytes {\n    if alternate {\n")
+            decode(mut out, alternate, "        ", "return ", "")
+            string.push(mut out, "    }\n")
+            decode(mut out, primary, "    ", "", "")
+            "Some(\(name)(false))"
+        },
+    }
+    string.push(mut out, "}\n")
+    if b.lookup {
+        string.push(mut lookup, "        \"\(name)\" => {\n            \(call)\n        },\n")
+    }
+}
+
+/// Render in bytewise name order. The consuming package binds hirsel.ai/assets as assets.
+pub fn render_module(b: Bundle) -> String {
+    let mut header = string.from("// Generated by hirsel.ai/assets.\n")
+    let mut comments = clone(b.comments)
+    list.sort_ordered(mut comments)
+    for line in comments {
+        string.push(mut header, "// \(line)\n")
+    }
+    let mut names: List[String] = list.with_capacity(map.len(b.items))
+    for (name, _) in b.items {
+        list.push(mut names, string.from(name))
+    }
+    list.sort_ordered(mut names)
+    let mut body = string.new()
+    let mut lookup = string.new()
+    for name in names {
+        let Some(item) = map.get(b.items, name) else {
+            fail("missing bundle item")
+        }
+        accessor(mut header, mut body, mut lookup, b, name, item)
+    }
+    string.push(mut header, body)
+    if b.lookup {
+        string.push(
+            mut header, "\n\(modifier(b.visibility))fn get(name: String) -> Option[Bytes] {\n    match name {\n",
+        )
+        string.push(mut header, lookup)
+        string.push(mut header, "        _ => None,\n    }\n}\n")
+    }
+    take header
+}
+
+/// Atomically replace one module below the supplied directory. The parent must exist.
+pub fn write_module(b: Bundle, d: Dir, path: String) -> Result[(), BuildError] waits {
+    check_path(path)?
+    let parent = match std.path.parent(path) {
+        None => d,
+        Some(p) => std.dir.narrow(d, p) ?=> |e| Access(string.from(p), e),
+    }
+    let source = render_module(b)
+    std.file.replace(parent, std.path.name(path), string.as_bytes(source))
+        ?=> |e| Write(string.from(path), take e)
+    Ok(())
+}

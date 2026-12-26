@@ -1,8 +1,9 @@
 # hirsel.ai/assets
 
-`hirsel.ai/assets@1` serves static HTTP assets and SPA shells, and can build
-responses for a site on a WebSocket listener. It depends on `std@1` and
-`hirsel.ai/mime@1`, and requests no ambient authority.
+`hirsel.ai/assets@1` [embeds files in Hirsel source](#embedding-at-build-time),
+serves static HTTP assets and SPA shells, and builds responses for a site on a
+WebSocket listener. It depends on `std@1` and `hirsel.ai/mime@1` and requests
+no ambient authority.
 
 ```hirsel
 fn asset(req: std.http.Request, scratch: Region, mut out: std.http.Responder,
@@ -15,6 +16,71 @@ let files = assets.from_dir(web, list.new(), InPlace)? // mount at /
 std.router.add(mut routes, "GET", "/{path...}", std.router.raw(asset))?
 // Pass `files` as the router state to std.http.serve.
 ```
+
+## Embedding at build time
+
+Bind `hirsel.ai/assets@1` as `assets` in both the build tool and the consuming
+package. The dependency ceiling is `authority: [Dir, Stderr]` because the
+package also exports site serving. The `assets.embed` module uses only
+`std@1`. Its file operations take a `Dir` explicitly. Generated accessors
+need no grants.
+
+For example, give a build tool `Program(module: Some("main"), grants: Some([Dir(".")]))`.
+With `cull.spv` and a 1024 × 256 R8 `atlas.r8` in the working directory,
+run this entry point with `hirsel run build` before compiling the client.
+
+```hirsel
+pub fn main(d: Dir) -> Result[(), Exit] waits {
+    let mut shader: Bytes = list.new()
+    let mut atlas: Bytes = list.new()
+    result.unwrap(std.file.read_bounded(d, mut shader, "cull.spv", 1048576))
+    result.unwrap(std.file.read_bounded(d, mut atlas, "atlas.r8", 262144))
+    assert(list.len(atlas) == 262144)
+    let mut b = assets.embed.bundle(Private, false)
+    result.unwrap(assets.embed.add_provenance(mut b, "shader entry cs_voxel_cull"))
+    result.unwrap(assets.embed.add_constant(mut b, "STENCIL_ATLAS_WIDTH", U32(1024), Public))
+    result.unwrap(assets.embed.add_constant(mut b, "STENCIL_ATLAS_HEIGHT", U32(256), Public))
+    let entry = b"cs_voxel_cull"
+    result.unwrap(assets.embed.add_dispatch(mut b, "shader_voxel_cull", shader, Raw, entry))
+    result.unwrap(assets.embed.add_optional(mut b, "metal_library", None, Raw))
+    result.unwrap(assets.embed.add(mut b, "stencil_atlas_bytes", atlas, Zlib))
+    result.unwrap(assets.embed.write_module(b, d, "client/assets.hirsel"))
+    Ok(())
+}
+```
+
+List `("assets.hirsel", "main")` in the client's sources. In that module,
+`shader_voxel_cull(false)` returns the shader, `shader_voxel_cull(true)` returns
+the entry name, and `stencil_atlas_bytes()` returns the original pixels.
+`metal_library()` returns `None` here. Pass `Some(take library)` to embed an
+available library. Check format-specific requirements such as the `MTLB`
+magic in the build tool.
+
+* `bundle(Public, true)` exports the accessors and adds
+  `get(name: String) -> Option[Bytes]`. Lookup uses the primary dispatch
+  bytes and returns `None` for absent or unknown assets. Constants take
+  their own visibility and support `U32`, `U64` and `Text`.
+* `add_file(mut b, "ui_font", d, "fonts/ui.ttf", Zstd, 4194304)` reads
+  one regular file. `add_dir(mut b, "ui", d, Raw, 8388608)` walks a tree
+  with one total input byte limit. Each relative path becomes the prefix,
+  an underscore, then the path with each non-ASCII-alphanumeric byte
+  replaced by an underscore. For example, `fonts/ui.ttf` becomes
+  `ui_fonts_ui_ttf`. A failed import leaves the bundle unchanged.
+* Use relative paths without empty, dot or parent components, control
+  bytes, colons or backslashes. Links are refused. Names must be ASCII
+  Hirsel identifiers of at most 64 bytes. Invalid names, reserved names,
+  duplicates, path errors and I/O failures return typed `BuildError` values.
+* `render_module(b)` returns the source. It sorts comments and declarations
+  by byte order and records the raw length, stored length, compression and
+  lowercase SHA-256 of each original payload. Add one provenance line per
+  call, for example a compiler version or `assets.embed.sha256_hex(source)`.
+  `write_module` replaces its destination atomically in an existing directory.
+* `Raw`, `Zlib` (level 9) and `Zstd` (level 3) use padded base64.
+  `decode_base64`, `decode_zlib` and `decode_zstd` accept that text and an
+  exact raw byte count and return `Result[Bytes, DecodeError]`. Decoding
+  bounds decompression by that count and rejects short output. Accessors
+  unwrap the generated literals and decode on each call. Keep the result
+  when reusing a large asset. Digests are build metadata.
 
 ## Building a manifest
 
@@ -166,6 +232,11 @@ With `sdk: true`, a path the callback leaves unclaimed can select a file under
 inventory produces 500. Unlisted and invalid paths produce 404.
 
 ## Laws
+
+`embed_laws.hirsel` round-trips empty, one-byte, all-byte and 256 KiB
+payloads through all three encodings. It checks the generated source,
+formatting boundaries, SHA-256 and length metadata, invalid inputs, sorted
+directory imports, link refusal and atomic replacement.
 
 `laws.hirsel` serves a scratch directory over loopback HTTP and checks byte
 ranges against RFC 9110 §14, strong validators and `If-None-Match`, and the
