@@ -102,7 +102,13 @@ fn sdk_asset(root: Dir, base: String, path: Bytes) -> Result[Option[SiteAsset], 
     match std.file.read_string_bounded(root, mut text, inventory, 65536u64) {
         Ok(()) => {},
         Error(ReadError(Io(NotFound))) => return Ok(None),
-        Error(_) => return Error(()),
+        Error(
+            std.file.ReadError(
+                std.file.Io(NotFound | Denied | Exists | Closed | Other(..) | NoSpace)
+                    | std.file.NotUtf8,
+            )
+                | std.file.TooLarge(..),
+        ) => return Error(()),
     }
     if lists_module(text, module) ?=> |_| () {
         std.path.join(mut folder, module) ?=> |_| ()
@@ -201,7 +207,8 @@ pub fn respond_site(
             ) => return site_failed(report, "assets: could not read the SDK module manifest\n"),
         },
         Ok(Ok(None)) => return std.http.response(404, b"", true),
-        _ => return site_failed(report, "assets: could not select site file\n"),
+        Ok(Ok(..) | Error(..))
+            | Error(..) => return site_failed(report, "assets: could not select site file\n"),
     }
     let mut name = string.from(base)
     if let Error(_) = std.path.join(mut name, asset.name) {
@@ -225,6 +232,9 @@ pub fn respond_site(
             Ok(take reply)
         },
         Error(NotFound) => std.http.response(404, b"", true),
-        _ => site_failed(report, "assets: could not stat regular site file\n"),
+        Ok(Stat(kind: File | Directory | Symlink | Other, size: _, modified_ns: _, inode: _))
+            | Error(
+                NotFound | Denied | Exists | Closed | Other(..) | NoSpace,
+            ) => site_failed(report, "assets: could not stat regular site file\n"),
     }
 }

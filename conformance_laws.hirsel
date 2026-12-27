@@ -429,7 +429,14 @@ fn conformance_path_traversal_canonicalization_and_symlinks(
     let col_dir = result.unwrap(std.dir.narrow(d, "col_root"))
     match assets.from_dir(col_dir, list.new(), InPlace) {
         Error(UrlCollision(_)) => {},
-        _ => fail("from_dir did not refuse a fingerprint URL collision with UrlCollision"),
+        Ok(..)
+            | Error(
+                assets.AssetRead(..)
+                    | assets.AssetSymlink(..)
+                    | assets.UrlCollision(..)
+                    | assets.BadCodings(..)
+                    | assets.StaleSidecar(..),
+            ) => fail("from_dir did not refuse a fingerprint URL collision with UrlCollision"),
     }
     Ok(())
 }

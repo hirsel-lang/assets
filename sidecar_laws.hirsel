@@ -333,13 +333,20 @@ fn refused(d: Dir, expected: Refusal) -> bool waits {
     match assets.from_dir(d, list.new(), InPlace) {
         Error(StaleSidecar(path)) => match expected {
             Stale(want) => path == want,
-            _ => false,
+            laws.Bad(..) => false,
         },
         Error(BadCodings(line)) => match expected {
             Bad(want) => line == want,
-            _ => false,
+            laws.Stale(..) => false,
         },
-        _ => false,
+        Ok(..)
+            | Error(
+                assets.AssetRead(..)
+                    | assets.AssetSymlink(..)
+                    | assets.UrlCollision(..)
+                    | assets.BadCodings(..)
+                    | assets.StaleSidecar(..),
+            ) => false,
     }
 }
 

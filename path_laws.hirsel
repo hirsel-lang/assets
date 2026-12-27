@@ -85,7 +85,12 @@ fn assert_symlink_refused(d: Dir, label: String) -> Result[(), ()] waits {
     match assets.from_dir(d, list.new(), InPlace) {
         Error(AssetSymlink(_)) => Ok(()),
         Ok(_) => fail("from_dir accepted symlink tree: \(label)"),
-        Error(_) => fail("from_dir returned non-AssetSymlink error for symlink tree: \(label)"),
+        Error(
+            assets.AssetRead(..)
+                | assets.UrlCollision(..)
+                | assets.BadCodings(..)
+                | assets.StaleSidecar(..),
+        ) => fail("from_dir returned non-AssetSymlink error for symlink tree: \(label)"),
     }
 }
 

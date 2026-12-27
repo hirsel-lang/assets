@@ -810,6 +810,13 @@ fn http_dir_asset_exact_path_index(
     result.unwrap(std.file.write(d, "a/app-2cf24dba.js", b"hello"))
     match assets.from_dir(d, list.new(), InPlace) {
         Error(UrlCollision(url)) => holds(url == "a/app-2cf24dba.js", "wrong collision path"),
-        _ => fail("expected fingerprint collision"),
+        Ok(..)
+            | Error(
+                assets.AssetRead(..)
+                    | assets.AssetSymlink(..)
+                    | assets.UrlCollision(..)
+                    | assets.BadCodings(..)
+                    | assets.StaleSidecar(..),
+            ) => fail("expected fingerprint collision"),
     }
 }

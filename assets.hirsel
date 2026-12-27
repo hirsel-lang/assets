@@ -214,12 +214,36 @@ fn read_codings(root: Dir) -> Result[Bindings, BuildError] waits {
         Ok(Stat(kind: File, ..)) => {},
         Error(NotFound) => return Ok(take empty),
         Ok(Stat(kind: Symlink, ..)) => return Error(AssetSymlink(string.from(CODINGS_FILE))),
-        Ok(_) => return Error(BadCodings(0)),
+        Ok(Stat(kind: Directory | Other, ..)) => return Error(BadCodings(0)),
         Error(
-            e,
+            Denied,
         ) => return Error(AssetRead(std.dir.WalkError(
             path: string.from(CODINGS_FILE),
-            error: Io(e),
+            error: Io(Denied),
+        ))),
+        Error(
+            Exists,
+        ) => return Error(AssetRead(std.dir.WalkError(
+            path: string.from(CODINGS_FILE),
+            error: Io(Exists),
+        ))),
+        Error(
+            Closed,
+        ) => return Error(AssetRead(std.dir.WalkError(
+            path: string.from(CODINGS_FILE),
+            error: Io(Closed),
+        ))),
+        Error(
+            Other(e),
+        ) => return Error(AssetRead(std.dir.WalkError(
+            path: string.from(CODINGS_FILE),
+            error: Io(Other(e)),
+        ))),
+        Error(
+            NoSpace,
+        ) => return Error(AssetRead(std.dir.WalkError(
+            path: string.from(CODINGS_FILE),
+            error: Io(NoSpace),
         ))),
     }
     let mut raw: Bytes = list.new()
@@ -326,9 +350,13 @@ fn is_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
     }
     match std.dir.stat(root, base) {
         Ok(Stat(kind: File, ..)) => Ok(true),
-        Ok(_) => Ok(false),
+        Ok(Stat(kind: Directory | Symlink | Other, ..)) => Ok(false),
         Error(NotFound) => Ok(false),
-        Error(e) => Error(e),
+        Error(Denied) => Error(Denied),
+        Error(Exists) => Error(Exists),
+        Error(Closed) => Error(Closed),
+        Error(Other(e)) => Error(Other(e)),
+        Error(NoSpace) => Error(NoSpace),
     }
 }
 
@@ -365,8 +393,22 @@ fn add_sidecar(
         },
         Error(NotFound) => {},
         Ok(Stat(kind: Symlink, ..)) => return Error(AssetSymlink(take sidecar)),
-        Ok(_) => {},
-        Error(e) => return Error(AssetRead(std.dir.WalkError(path: take sidecar, error: Io(e)))),
+        Ok(Stat(kind: Directory | Other, ..)) => {},
+        Error(
+            Denied,
+        ) => return Error(AssetRead(std.dir.WalkError(path: take sidecar, error: Io(Denied)))),
+        Error(
+            Exists,
+        ) => return Error(AssetRead(std.dir.WalkError(path: take sidecar, error: Io(Exists)))),
+        Error(
+            Closed,
+        ) => return Error(AssetRead(std.dir.WalkError(path: take sidecar, error: Io(Closed)))),
+        Error(
+            Other(e),
+        ) => return Error(AssetRead(std.dir.WalkError(path: take sidecar, error: Io(Other(e))))),
+        Error(
+            NoSpace,
+        ) => return Error(AssetRead(std.dir.WalkError(path: take sidecar, error: Io(NoSpace)))),
     }
     Ok(())
 }
@@ -420,7 +462,7 @@ pub fn from_dir(
         match kind {
             Symlink => return Error(AssetSymlink(take name)),
             File => {},
-            _ => continue,
+            Directory | Other => continue,
         }
         let sidecar_file = is_sidecar(root, name)
             ?=> |e| AssetRead(std.dir.WalkError(path: string.from(name), error: Io(e)))
@@ -680,7 +722,10 @@ fn range_request(req: std.http.Request, selected: Representation) -> Option[std.
     // under §14.2 because there is no last byte for a 206 Content-Range.
     match want {
         Last(n) if selected.size == 0 && n != 0 => None,
-        _ => Some(want),
+        std.http_range.Whole
+            | std.http_range.From(..)
+            | std.http_range.Span(..)
+            | std.http_range.Last(..) => Some(want),
     }
 }
 
@@ -780,7 +825,9 @@ fn file_reply(
             Ok(Some(_)) if immutable => return std.http.response(404, list.new(), false),
             Ok(Some(fresh)) => return identity_reply(req, item, q, fresh, false),
             Error(NotFound) => return std.http.response(404, list.new(), false),
-            Error(_) => fail("asset could not be read for its response"),
+            Error(
+                Denied | Exists | Closed | Other(..) | NoSpace,
+            ) => fail("asset could not be read for its response"),
         }
     }
     let Some(coding) = std.http1.negotiate(q, available(item)) else {
@@ -796,7 +843,9 @@ fn file_reply(
             Some(identity) => identity_reply(req, item, q, identity, immutable),
             None => not_acceptable(),
         },
-        Error(_) => fail("asset could not be read for its response"),
+        Error(
+            Denied | Exists | Closed | Other(..) | NoSpace,
+        ) => fail("asset could not be read for its response"),
     }
 }
 

@@ -27,7 +27,7 @@ fn serve_site_once(take job: SiteJob) waits {
         match std.http1.resume(wire, mut parsed, mut cursor) {
             Complete => break,
             Partial => {},
-            _ => fail("invalid site law request"),
+            std.http1.Bad | std.http1.TooLarge => fail("invalid site law request"),
         }
         let room = list.capacity(wire) - list.len(wire)
         if result.unwrap(host.recv_bounded(mut reader, mut wire, room, until)) == 0 {

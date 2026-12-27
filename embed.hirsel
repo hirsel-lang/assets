@@ -291,7 +291,7 @@ pub fn add_dir(
         match entry.kind {
             Directory => continue,
             File => {},
-            _ => return Error(NotFile(string.from(entry.name))),
+            Symlink | Other => return Error(NotFile(string.from(entry.name))),
         }
         let name = file_name(prefix, entry.name)
         available(b, name)?
