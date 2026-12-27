@@ -44,4 +44,10 @@ jobs:
         hirsel.ai/assets@1/laws/site_sdk_inventory
         hirsel.ai/assets@1/laws/spa_fallback_and_status
         hirsel.ai/assets@1/laws/validators
+        hirsel.ai/assets@1/laws/embed_binary_round_trip
+        hirsel.ai/assets@1/laws/embed_deterministic_source
+        hirsel.ai/assets@1/laws/embed_directory_and_write
+        hirsel.ai/assets@1/laws/embed_format_widths
+        hirsel.ai/assets@1/laws/embed_rejects_links
+        hirsel.ai/assets@1/laws/embed_rejects_names_and_injection
       floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 19}'
