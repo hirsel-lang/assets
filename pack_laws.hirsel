@@ -1,0 +1,175 @@
+const ROOMY: pack.Limits = pack.Limits(entries: 16, dependencies: 16, bytes: 1048576)
+
+fn hex_bytes(text: String) -> Bytes {
+    let mut out: Bytes = list.new()
+    let mut high = 0u8
+    let mut half = false
+    for c in string.as_bytes(text) {
+        if c == b' ' || c == b'\n' {
+            continue
+        }
+        let digit = if c >= b'a' {
+            c - b'a' + 10
+        } else {
+            c - b'0'
+        }
+        if half {
+            list.push(mut out, high * 16 + digit)
+        }
+        high = digit
+        half = !half
+    }
+    take out
+}
+
+fn small_pack(reverse: bool) -> Bytes {
+    let mut b = pack.builder()
+    let order: List[bool] = [reverse, !reverse]
+    for text in order {
+        if text {
+            result.unwrap(pack.add(mut b, "b", Text, 1, clone(b"abc"), list.new()))
+        } else {
+            result.unwrap(pack.add(mut b, "a/m", Model, 16, clone(b"\xff"), ["b"]))
+        }
+    }
+    clone(bytebuf.as_bytes(result.unwrap(pack.build(b))))
+}
+
+// The layout is worked out by hand from the format in the module documentation: the names end at
+// 32 + 2 * 56 + 4 + 4 = 152, so the 16-aligned payload is at 160 and the pack is 164 bytes long.
+// The digests are the published SHA-256 of ff and of "abc".
+@test
+fn pack_layout_is_the_documented_one() {
+    let text =
+        #|4853 4c50 4143 4b31 0200 0000 0100 0000 0400 0000 0000 0000 a400 0000 0000 0000
+        #|0600 0000 1000 0000 0300 0000 0100 0000 0100 0000 0000 0000
+        #|a810 0ae6 aa19 40d0 b663 bb31 cd46 6142 ebbd bd51 8713 1b92 d938 1898 7832 eb89
+        #|0100 0000 0100 0000 0100 0000 0000 0000 0300 0000 0000 0000
+        #|ba78 16bf 8f01 cfea 4141 40de 5dae 2223 b003 61a3 9617 7a9c b410 ff61 f200 15ad
+        #|0100 0000 612f 6d62
+        #|0000 0000 0000 0000 ff61 6263
+    let expected = hex_bytes(text)
+    assert(small_pack(false) == expected)
+    assert(small_pack(true) == expected)
+    let p = result.unwrap(pack.open(bytebuf.freeze(take expected), ROOMY))
+    assert(pack.payload(p, option.unwrap(pack.find(p, "a/m"))) == b"\xff")
+    assert(pack.payload(p, option.unwrap(pack.find(p, "b"))) == b"abc")
+    assert(option.is_none(pack.find(p, "a")))
+    result.unwrap(pack.verify(p))
+}
+
+fn rebuilt(p: pack.Pack) -> Bytes {
+    let mut b = pack.builder()
+    let mut i = 0u32
+    for e in pack.entries(p) {
+        let mut names: List[String] = list.new()
+        for d in e.dependencies {
+            list.push(mut names, string.from(pack.entries(p)[int.widen(d)].name))
+        }
+        let data = clone(pack.payload(p, i))
+        result.unwrap(pack.add(mut b, e.name, e.kind, e.alignment, take data, take names))
+        i += 1
+    }
+    clone(bytebuf.as_bytes(result.unwrap(pack.build(b))))
+}
+
+// Whatever a damaged pack still says must be exactly what a build of the same entries writes.
+@test
+fn pack_opens_only_its_one_encoding() {
+    let good = small_pack(false)
+    for n in 0u64 .. list.len(good) {
+        assert(result.is_err(pack.open(bytebuf.freeze(clone(list.slice(good, 0, n))), ROOMY)))
+    }
+    for at in 0u64 .. list.len(good) {
+        for bit in 0u8 .. 8 {
+            let mut bad = clone(good)
+            bad[at] = bad[at] ^ (1u8 << bit)
+            match pack.open(bytebuf.freeze(clone(bad)), ROOMY) {
+                Error(_) => {},
+                Ok(p) => {
+                    if result.is_ok(pack.verify(p)) {
+                        assert(rebuilt(p) == bad)
+                    }
+                },
+            }
+        }
+    }
+    let mut long = clone(good)
+    list.push(mut long, 0u8)
+    let Error(WrongLength) = pack.open(bytebuf.freeze(take long), ROOMY) else {
+        fail("accepted trailing bytes")
+    }
+    let mut damaged = clone(good)
+    damaged[163] = b'd'
+    let opened = result.unwrap(pack.open(bytebuf.freeze(take damaged), ROOMY))
+    let Error(WrongContent(1)) = pack.verify(opened) else {
+        fail("accepted a changed payload")
+    }
+    let tight = pack.Limits(entries: 1, dependencies: 16, bytes: 1048576)
+    let Error(OverLimit) = pack.open(bytebuf.freeze(clone(good)), tight) else {
+        fail("accepted too many entries")
+    }
+}
+
+@test
+fn pack_dependencies_load_first_and_cannot_cycle() {
+    let mut b = pack.builder()
+    result.unwrap(pack.add(mut b, "hero", Model, 4, list.new(), ["skin", "walk"]))
+    result.unwrap(pack.add(mut b, "skin", Skeleton, 4, list.new(), ["base"]))
+    result.unwrap(pack.add(mut b, "walk", Clip, 4, list.new(), ["skin"]))
+    let Error(UnknownDependency(name: name, dependency: missing)) = pack.build(b) else {
+        fail("accepted a missing dependency")
+    }
+    assert(name == "skin" && missing == "base")
+    result.unwrap(pack.add(mut b, "base", Data, 4, list.new(), list.new()))
+    let p = result.unwrap(pack.open(result.unwrap(pack.build(b)), ROOMY))
+    let mut order = string.new()
+    for i in pack.load_order(p, option.unwrap(pack.find(p, "hero"))) {
+        string.push(mut order, "\(pack.entries(p)[int.widen(i)].name) ")
+    }
+    assert(order == "base skin walk hero ")
+
+    let mut looped = pack.builder()
+    result.unwrap(pack.add(mut looped, "a", Data, 1, list.new(), ["b"]))
+    result.unwrap(pack.add(mut looped, "b", Data, 1, list.new(), ["c"]))
+    result.unwrap(pack.add(mut looped, "c", Data, 1, list.new(), ["b"]))
+    let Error(CyclicDependency(_)) = pack.build(looped) else {
+        fail("accepted a cycle")
+    }
+}
+
+// The generated literal is read back by the escape rules of a byte string, not by the generator.
+@test
+fn embedded_pack_source_holds_the_same_bytes() {
+    let mut every: Bytes = list.new()
+    for i in 0u32 .. 256 {
+        list.push(mut every, int.truncate(i))
+    }
+    let mut b = pack.builder()
+    result.unwrap(pack.add(mut b, "a.b", Data, 1, take every, list.new()))
+    let p = result.unwrap(pack.open(result.unwrap(pack.build(b)), ROOMY))
+    let mut module = embed.bundle(Public, false)
+    result.unwrap(embed.add_pack(mut module, "level", p, true))
+    let source = embed.render_module(module)
+    let text = string.as_bytes(source)
+    let mut at = option.unwrap(string.find(source, 0, "= b\"")) + 4
+    let mut read: Bytes = list.new()
+    while text[at] != b'"' {
+        if text[at] == b'\\' {
+            assert(text[at + 1] == b'x')
+            let digits = option.unwrap(string.view_utf8(list.slice(text, at + 2, at + 4)))
+            list.append(mut read, hex_bytes(digits))
+            at += 4
+        } else {
+            list.push(mut read, text[at])
+            at += 1
+        }
+    }
+    assert(read == pack.data(p))
+
+    result.unwrap(pack.add(mut b, "a_b", Data, 1, list.new(), list.new()))
+    let clash = result.unwrap(pack.open(result.unwrap(pack.build(b)), ROOMY))
+    let Error(DuplicateName(_)) = embed.add_pack(mut module, "other", clash, true) else {
+        fail("two entries share one accessor")
+    }
+}

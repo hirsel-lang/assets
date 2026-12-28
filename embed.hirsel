@@ -62,11 +62,18 @@ type Blob {
     text: String
 }
 
+type PackIndex {
+    raw: u64,
+    digest: String,
+    entries: List[(String, String)]
+}
+
 type Item =
     Value(Constant, Visibility)
     | Required(Blob)
     | Optional(Option[Blob])
     | Dispatch(Blob, Blob)
+    | Packed(PackIndex, Option[Bytes])
 
 pub opaque type Bundle {
     visibility: Visibility,
@@ -308,6 +315,41 @@ pub fn add_dir(
     Ok(())
 }
 
+/// Generate `name`, which opens this exact pack, and for each entry an index constant and an accessor
+/// named like the accessors of `add_dir`. With `embedded`, `name()` returns the pack from a static
+/// `FrozenBytes` constant. Otherwise `name(take data)` checks bytes loaded at run time against the
+/// pack's SHA-256.
+pub fn add_pack(
+    mut b: Bundle,
+    name: String,
+    packed: pack.Pack,
+    embedded: bool,
+) -> Result[(), BuildError] {
+    available(b, name)?
+    let mut names: Map[String, ()] = map.new()
+    let mut entries: List[(String, String)] = list.with_capacity(list.len(pack.entries(packed)))
+    for entry in pack.entries(packed) {
+        let accessor = file_name(name, entry.name)
+        for generated in ["\(accessor)", "\(accessor)_index"] {
+            available(b, generated)?
+            if generated == "\(name)_data" || option.is_some(map.get(names, generated)) {
+                return Error(DuplicateName(string.from(generated)))
+            }
+            map.insert(mut names, string.from(generated), ())
+        }
+        list.push(mut entries, (take accessor, string.from(entry.name)))
+    }
+    let raw = pack.data(packed)
+    let index = PackIndex(raw: list.len(raw), digest: sha256_hex(raw), entries: take entries)
+    let payload = if embedded {
+        Some(clone(raw))
+    } else {
+        None
+    }
+    map.insert(mut b.items, string.from(name), Packed(take index, take payload))
+    Ok(())
+}
+
 fn modifier(visibility: Visibility) -> String {
     if visibility == Public {
         "pub "
@@ -385,6 +427,61 @@ fn decode(mut out: String, value: Blob, indent: String, before: String, after: S
     )
 }
 
+fn byte_literal(data: Bytes) -> String {
+    let digits = "0123456789abcdef"
+    let hex = string.as_bytes(digits)
+    let mut out: Bytes = list.with_capacity(list.len(data) * 4)
+    for c in data {
+        if c >= 32 && c < 127 && c != b'"' && c != b'\\' {
+            list.push(mut out, c)
+        } else {
+            list.append(mut out, b"\\x")
+            list.push(mut out, hex[int.widen(c >> 4)])
+            list.push(mut out, hex[int.widen(c & 15)])
+        }
+    }
+    result.unwrap(string.from_utf8(take out))
+}
+
+fn packed(
+    mut header: String,
+    mut out: String,
+    prefix: String,
+    name: String,
+    index: PackIndex,
+    payload: Option[Bytes],
+) {
+    string.push(
+        mut header, "// \(name) raw=\(index.raw) stored=\(index.raw) codec=pack sha256:\(index.digest)\n",
+    )
+    match payload {
+        Some(data) => {
+            string.push(mut out, "const \(name)_data: FrozenBytes = b\"\(byte_literal(data))\"\n\n")
+            string.push(mut out, "\(prefix)fn \(name)() -> assets.pack.Pack {\n")
+            string.push(
+                mut out, "    result.unwrap(assets.pack.open_embedded(clone(\(name)_data)))\n}\n",
+            )
+        },
+        None => {
+            string.push(
+                mut out, "\(prefix)fn \(name)(take data: FrozenBytes) -> Result[assets.pack.Pack, assets.pack.OpenError] {\n",
+            )
+            string.push(
+                mut out, "    assets.pack.open_expected(take data, \"\(index.digest)\")\n}\n",
+            )
+        },
+    }
+    let mut i = 0u32
+    for (accessor, entry) in index.entries {
+        string.push(mut out, "\n// \(literal(entry))\n")
+        string.push(mut out, "\(prefix)const \(accessor)_index: u32 = \(i)u32\n\n")
+        string.push(
+            mut out, "\(prefix)fn \(accessor)(p: assets.pack.Pack) -> View[Bytes] in p {\n    assets.pack.payload(p, \(i)u32)\n}\n",
+        )
+        i += 1
+    }
+}
+
 fn accessor(
     mut header: String,
     mut out: String,
@@ -428,6 +525,10 @@ fn accessor(
             string.push(mut out, "    }\n")
             decode(mut out, primary, "    ", "", "")
             "Some(\(name)(false))"
+        },
+        Packed(index, payload) => {
+            packed(mut header, mut out, modifier(b.visibility), name, index, payload)
+            return
         },
     }
     string.push(mut out, "}\n")

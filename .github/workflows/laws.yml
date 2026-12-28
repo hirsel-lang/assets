@@ -48,6 +48,10 @@ jobs:
         hirsel.ai/assets@1/laws/embed_deterministic_source
         hirsel.ai/assets@1/laws/embed_directory_and_write
         hirsel.ai/assets@1/laws/embed_format_widths
+        hirsel.ai/assets@1/laws/pack_layout_is_the_documented_one
+        hirsel.ai/assets@1/laws/pack_opens_only_its_one_encoding
+        hirsel.ai/assets@1/laws/pack_dependencies_load_first_and_cannot_cycle
+        hirsel.ai/assets@1/laws/embedded_pack_source_holds_the_same_bytes
         hirsel.ai/assets@1/laws/embed_rejects_links
         hirsel.ai/assets@1/laws/embed_rejects_names_and_injection
-      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 19}'
+      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 23}'

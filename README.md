@@ -82,6 +82,38 @@ magic in the build tool.
   unwrap the generated literals and decode on each call. Keep the result
   when reusing a large asset. Digests are build metadata.
 
+## Asset packs
+
+`assets.pack` stores many payloads in one deterministic file. Each entry has a
+name, a `Kind`, an alignment, a SHA-256 and the entries it depends on. The same
+entries always give the same bytes, whatever order they were added in. The module
+uses only `std@1` and takes no authority.
+
+```hirsel
+fn level(take crate: Bytes, take skin: Bytes, mut b: assets.embed.Bundle) {
+    let mut p = assets.pack.builder()
+    result.unwrap(assets.pack.add(mut p, "crate.glb", Model, 16, take crate, ["skin.png"]))
+    result.unwrap(assets.pack.add(mut p, "skin.png", Image, 256, take skin, list.new()))
+    let file = result.unwrap(assets.pack.build(p))
+    let packed = result.unwrap(assets.pack.open_embedded(take file))
+    result.unwrap(assets.embed.add_pack(mut b, "level", packed, true))
+}
+```
+
+* `build` returns `FrozenBytes`. It refuses missing, repeated and cyclic
+  dependencies. Payload offsets are multiples of the entry's alignment, which is
+  a power of two up to 65536. Offsets count from the start of the pack.
+* `open` checks an untrusted pack against `Limits` without copying or hashing its
+  payloads. `verify` hashes them. `open_expected` requires the SHA-256 of the
+  whole pack. `find` returns an entry's index, `payload` borrows its bytes and
+  `load_order` lists an entry's dependencies before it.
+* `embed.add_pack(mut b, "level", packed, true)` generates `level()`, which opens
+  the pack from a static constant without copying it. For `crate.glb` it generates
+  `level_crate_glb_index` and `level_crate_glb(p)`, which borrows the payload.
+  With `false` the module holds only the pack's SHA-256, and
+  `level(take data)` accepts exactly that pack at run time. Packs are not part of
+  the bundle's `get`.
+
 ## Building a manifest
 
 `assets.from_dir(web, take mount, edits)` takes a `Dir` rooted at the public files,

@@ -1,0 +1,497 @@
+//! Deterministic aligned asset packs with a typed manifest, content hashes and dependency records.
+//!
+//! A pack has one encoding for a given set of entries. It starts with a 32-byte header: the magic
+//! `HSLPACK1`, the entry count and the dependency count as u32, then the name bytes and the whole
+//! length as u64. A 56-byte record follows for each entry, in bytewise name order: kind, alignment,
+//! name length and dependency count as u32, payload length as u64, then the payload's SHA-256.
+//! After the records come the dependencies as u32 entry indices, ascending within an entry, and the
+//! names. Each payload then starts at the next multiple of its alignment, over zero padding.
+//! Integers are little-endian.
+
+const MAGIC: FrozenBytes = b"HSLPACK1"
+
+const HEADER: u64 = 32
+
+const RECORD: u64 = 56
+
+/// The longest entry name in bytes.
+pub const MAX_NAME: u64 = 1024
+
+/// The largest payload alignment in bytes.
+pub const MAX_ALIGNMENT: u32 = 65536
+
+pub type Kind: key + codec =
+    Data
+    | Text
+    | Image
+    | Audio
+    | Font
+    | Shader
+    | Model
+    | Mesh
+    | Skeleton
+    | Clip
+
+pub type Entry {
+    name: String,
+    kind: Kind,
+    alignment: u32,
+    offset: u64,
+    length: u64,
+    sha256: Inline[u8, 32],
+    dependencies: List[u32],
+}
+
+pub type Limits {
+    entries: u32,
+    dependencies: u32,
+    bytes: u64,
+}
+
+pub type BuildError =
+    InvalidName(String)
+    | DuplicateName(String)
+    | InvalidAlignment(String, u32)
+    | UnknownDependency(name: String, dependency: String)
+    | DuplicateDependency(name: String, dependency: String)
+    | CyclicDependency(String)
+    | TooLarge
+
+pub type OpenError =
+    BadMagic
+    | Truncated
+    | OverLimit
+    | BadEntry(u32)
+    | BadDependency(u32)
+    | BadPadding(u32)
+    | WrongLength
+    | WrongPack
+    | WrongContent(u32)
+
+type Source {
+    kind: Kind,
+    alignment: u32,
+    data: Bytes,
+    dependencies: List[String],
+}
+
+pub opaque type Builder {
+    items: Map[String, Source],
+}
+
+/// Entries keep their bytes in `data`, so a pack shares one buffer.
+pub opaque type Pack {
+    data: FrozenBytes,
+    entries: List[Entry],
+}
+
+pub fn builder() -> Builder {
+    Builder(items: map.new())
+}
+
+fn valid_name(name: String) -> bool {
+    if string.byte_len(name) > MAX_NAME || !std.path.is_valid(name) {
+        return false
+    }
+    for c in string.as_bytes(name) {
+        if c < 32 || c == 127 || c == b'\\' || c == b':' {
+            return false
+        }
+    }
+    true
+}
+
+fn valid_alignment(n: u32) -> bool noalloc {
+    int.is_power_of_two(n) && n <= MAX_ALIGNMENT
+}
+
+/// Add one entry. `name` is a relative path such as `props/crate.glb`. `alignment` is a power of
+/// two no greater than `MAX_ALIGNMENT`. Dependencies name other entries, which can be added later.
+pub fn add(
+    mut b: Builder,
+    name: String,
+    kind: Kind,
+    alignment: u32,
+    take data: Bytes,
+    take dependencies: List[String],
+) -> Result[(), BuildError] {
+    if !valid_name(name) {
+        return Error(InvalidName(string.from(name)))
+    }
+    if !valid_alignment(alignment) {
+        return Error(InvalidAlignment(string.from(name), alignment))
+    }
+    if option.is_some(map.get(b.items, name)) {
+        return Error(DuplicateName(string.from(name)))
+    }
+    list.sort_ordered(mut dependencies)
+    for i in 1u64 .. list.len(dependencies) {
+        if dependencies[i] == dependencies[i - 1] {
+            return Error(DuplicateDependency(
+                name: string.from(name),
+                dependency: string.from(dependencies[i]),
+            ))
+        }
+    }
+    map.insert(
+        mut b.items,
+        string.from(name),
+        Source(kind: kind, alignment: alignment, data: take data, dependencies: take dependencies),
+    )
+    Ok(())
+}
+
+fn aligned(at: u64, alignment: u32) -> Option[u64] noalloc {
+    let mask: u64 = int.widen(alignment) - 1
+    let Some(n) = int.checked_add(at, mask) else {
+        return None
+    }
+    Some(n & ~mask)
+}
+
+// The first entry found on a cycle.
+fn cycle(entries: List[Entry]) -> Option[u32] {
+    let n = list.len(entries)
+    let mut next: List[u64] = list.with_capacity(n)
+    let mut state: List[u8] = list.with_capacity(n)
+    list.fill(mut next, n, 0u64)
+    list.fill(mut state, n, 0u8)
+    let mut stack: List[u32] = list.new()
+    for root in 0u64 .. n {
+        if state[root] != 0 {
+            continue
+        }
+        state[root] = 1
+        list.push(mut stack, int.narrow(root))
+        while list.len(stack) > 0 {
+            let top: u64 = int.widen(stack[list.len(stack) - 1])
+            if next[top] == list.len(entries[top].dependencies) {
+                state[top] = 2
+                let _ = list.pop(mut stack)
+                continue
+            }
+            let child = entries[top].dependencies[next[top]]
+            next[top] += 1
+            let c: u64 = int.widen(child)
+            if state[c] == 1 {
+                return Some(child)
+            }
+            if state[c] == 0 {
+                state[c] = 1
+                list.push(mut stack, child)
+            }
+        }
+    }
+    None
+}
+
+fn find_entry(entries: List[Entry], name: String) -> Option[u32] {
+    match list.binary_search_by(
+        entries,
+        fn(e: Entry) -> Order {
+            order.compare(e.name, name)
+        },
+    ) {
+        Ok(i) => Some(int.narrow(i)),
+        Error(_) => None,
+    }
+}
+
+/// Encode the entries. The result does not depend on the order in which they were added.
+pub fn build(b: Builder) -> Result[FrozenBytes, BuildError] {
+    let mut names: List[String] = list.with_capacity(map.len(b.items))
+    for (name, _) in b.items {
+        list.push(mut names, string.from(name))
+    }
+    list.sort_ordered(mut names)
+    let mut entries: List[Entry] = list.with_capacity(list.len(names))
+    let mut dependencies = 0u64
+    let mut name_bytes = 0u64
+    for name in names {
+        let source = option.unwrap(map.get(b.items, name))
+        let mut indices: List[u32] = list.with_capacity(list.len(source.dependencies))
+        for dependency in source.dependencies {
+            let Ok(i) = list.binary_search(names, dependency) else {
+                return Error(UnknownDependency(
+                    name: string.from(name),
+                    dependency: string.from(dependency),
+                ))
+            }
+            list.push(mut indices, int.narrow(i))
+        }
+        dependencies += list.len(indices)
+        name_bytes += string.byte_len(name)
+        list.push(
+            mut entries,
+            Entry(
+                name: string.from(name),
+                kind: source.kind,
+                alignment: source.alignment,
+                offset: 0,
+                length: list.len(source.data),
+                sha256: std.sha256.hash(source.data),
+                dependencies: take indices,
+            ),
+        )
+    }
+    if let Some(i) = cycle(entries) {
+        return Error(CyclicDependency(string.from(entries[int.widen(i)].name)))
+    }
+    let (
+        Some(count),
+        Some(dependency_count),
+    ) = (
+        int.try_narrow::[u64, u32](list.len(entries)),
+        int.try_narrow::[u64, u32](dependencies),
+    ) else {
+        return Error(TooLarge)
+    }
+    let mut total = HEADER + list.len(entries) * RECORD + dependencies * 4 + name_bytes
+    for e in entries {
+        let Some(start) = aligned(total, e.alignment) else {
+            return Error(TooLarge)
+        }
+        let Some(end) = int.checked_add(start, e.length) else {
+            return Error(TooLarge)
+        }
+        total = end
+    }
+    let mut out: Bytes = list.with_capacity(total)
+    list.append(mut out, bytebuf.as_bytes(MAGIC))
+    list.put_word_le(mut out, count)
+    list.put_word_le(mut out, dependency_count)
+    list.put_word_le(mut out, name_bytes)
+    list.put_word_le(mut out, total)
+    for e in entries {
+        list.put_word_le(mut out, kind_code(e.kind))
+        list.put_word_le(mut out, e.alignment)
+        list.put_word_le(mut out, int.narrow::[u64, u32](string.byte_len(e.name)))
+        list.put_word_le(mut out, int.narrow::[u64, u32](list.len(e.dependencies)))
+        list.put_word_le(mut out, e.length)
+        list.append(mut out, bytebuf.view_inline(e.sha256, 0, 32))
+    }
+    for e in entries {
+        for i in e.dependencies {
+            list.put_word_le(mut out, i)
+        }
+    }
+    for name in names {
+        list.append(mut out, string.as_bytes(name))
+    }
+    for name in names {
+        let source = option.unwrap(map.get(b.items, name))
+        let start = option.unwrap(aligned(list.len(out), source.alignment))
+        list.fill(mut out, start - list.len(out), 0u8)
+        list.append(mut out, source.data)
+    }
+    Ok(bytebuf.freeze(take out))
+}
+
+fn kind_code(kind: Kind) -> u32 noalloc {
+    match kind {
+        Data => 0,
+        Text => 1,
+        Image => 2,
+        Audio => 3,
+        Font => 4,
+        Shader => 5,
+        Model => 6,
+        Mesh => 7,
+        Skeleton => 8,
+        Clip => 9,
+    }
+}
+
+fn kind_of(code: u32) -> Option[Kind] noalloc {
+    match code {
+        0 => Some(Data),
+        1 => Some(Text),
+        2 => Some(Image),
+        3 => Some(Audio),
+        4 => Some(Font),
+        5 => Some(Shader),
+        6 => Some(Model),
+        7 => Some(Mesh),
+        8 => Some(Skeleton),
+        9 => Some(Clip),
+        _ => None,
+    }
+}
+
+/// Check the manifest and layout of an untrusted pack and take its bytes without copying them.
+/// This does not hash payloads. Use `verify` or `open_expected` for that.
+pub fn open(take data: FrozenBytes, limits: Limits) -> Result[Pack, OpenError] {
+    let entries = read_manifest(bytebuf.as_bytes(data), limits)?
+    Ok(Pack(data: take data, entries: take entries))
+}
+
+/// Open a pack whose whole SHA-256 must be `sha256`, as recorded by the build.
+pub fn open_expected(take data: FrozenBytes, sha256: String) -> Result[Pack, OpenError] {
+    if std.sha256.hex(bytebuf.as_bytes(data)) != sha256 {
+        return Error(WrongPack)
+    }
+    open_embedded(take data)
+}
+
+/// Open a pack that a generated module holds. It skips the digest, because the module's own source
+/// already fixes the bytes.
+pub fn open_embedded(take data: FrozenBytes) -> Result[Pack, OpenError] {
+    let size = list.len(bytebuf.as_bytes(data))
+    open(take data, Limits(entries: 0xffffffff, dependencies: 0xffffffff, bytes: size))
+}
+
+fn read_manifest(b: Bytes, limits: Limits) -> Result[List[Entry], OpenError] {
+    let size = list.len(b)
+    if size < 8 || list.slice(b, 0, 8) != bytebuf.as_bytes(MAGIC) {
+        return Error(BadMagic)
+    }
+    if size < HEADER {
+        return Error(Truncated)
+    }
+    let count: u32 = list.word_le(b, 8)
+    let dependencies: u32 = list.word_le(b, 12)
+    let name_bytes: u64 = list.word_le(b, 16)
+    let total: u64 = list.word_le(b, 24)
+    if count > limits.entries || dependencies > limits.dependencies || size > limits.bytes {
+        return Error(OverLimit)
+    }
+    if total != size {
+        return Error(WrongLength)
+    }
+    let n: u64 = int.widen(count)
+    let mut dependency_at = HEADER + n * RECORD
+    let names_at = dependency_at + int.widen(dependencies) * 4
+    if names_at > size || name_bytes > size - names_at {
+        return Error(Truncated)
+    }
+    let names_end = names_at + name_bytes
+    let mut name_at = names_at
+    let mut at = names_end
+    let mut entries: List[Entry] = list.with_capacity(n)
+    for i in 0u32 .. count {
+        let r = HEADER + int.widen(i) * RECORD
+        let Some(kind) = kind_of(list.word_le(b, r)) else {
+            return Error(BadEntry(i))
+        }
+        let alignment: u32 = list.word_le(b, r + 4)
+        let name_len: u64 = int.widen(list.word_le::[u32](b, r + 8))
+        let dependency_len: u64 = int.widen(list.word_le::[u32](b, r + 12))
+        let length: u64 = list.word_le(b, r + 16)
+        if !valid_alignment(alignment) || name_len > names_end - name_at {
+            return Error(BadEntry(i))
+        }
+        let Some(name) = string.view_utf8(list.slice(b, name_at, name_at + name_len)) else {
+            return Error(BadEntry(i))
+        }
+        if !valid_name(name) || (i > 0 && entries[int.widen(i) - 1].name >= name) {
+            return Error(BadEntry(i))
+        }
+        name_at += name_len
+        if dependency_len > (names_at - dependency_at) / 4 {
+            return Error(BadDependency(i))
+        }
+        let mut indices: List[u32] = list.with_capacity(dependency_len)
+        for _ in 0u64 .. dependency_len {
+            let d: u32 = list.word_le(b, dependency_at)
+            dependency_at += 4
+            if d >= count || (list.len(indices) > 0 && indices[list.len(indices) - 1] >= d) {
+                return Error(BadDependency(i))
+            }
+            list.push(mut indices, d)
+        }
+        let Some(start) = aligned(at, alignment) else {
+            return Error(Truncated)
+        }
+        if start > size || length > size - start {
+            return Error(Truncated)
+        }
+        for p in at .. start {
+            if b[p] != 0 {
+                return Error(BadPadding(i))
+            }
+        }
+        at = start + length
+        let mut digest: Inline[u8, 32] = [0u8; 32]
+        for k in 0u64 .. 32 {
+            digest[k] = b[r + 24 + k]
+        }
+        list.push(
+            mut entries,
+            Entry(
+                name: string.from(name),
+                kind: kind,
+                alignment: alignment,
+                offset: start,
+                length: length,
+                sha256: digest,
+                dependencies: take indices,
+            ),
+        )
+    }
+    if name_at != names_end || dependency_at != names_at || at != size {
+        return Error(WrongLength)
+    }
+    if let Some(i) = cycle(entries) {
+        return Error(BadDependency(i))
+    }
+    Ok(take entries)
+}
+
+/// Every entry in bytewise name order. An entry's position is its index.
+pub fn entries(pack: Pack) -> View[List[Entry]] in pack noalloc {
+    pack.entries
+}
+
+pub fn find(pack: Pack, name: String) -> Option[u32] {
+    find_entry(pack.entries, name)
+}
+
+/// The payload of one entry. An index outside the pack raises `Bounds`.
+pub fn payload(pack: Pack, index: u32) -> View[Bytes] in pack noalloc {
+    let e = view pack.entries[int.widen(index)]
+    list.slice(bytebuf.as_bytes(pack.data), e.offset, e.offset + e.length)
+}
+
+/// Compare every payload with its recorded SHA-256.
+pub fn verify(pack: Pack) -> Result[(), OpenError] {
+    for i in 0u64 .. list.len(pack.entries) {
+        let index: u32 = int.narrow(i)
+        if std.sha256.hash(payload(pack, index)) != pack.entries[i].sha256 {
+            return Error(WrongContent(index))
+        }
+    }
+    Ok(())
+}
+
+/// The entries `index` needs, directly or through others, each after its own dependencies.
+/// `index` itself comes last.
+pub fn load_order(pack: Pack, index: u32) -> List[u32] {
+    let n = list.len(pack.entries)
+    let mut next: List[u64] = list.with_capacity(n)
+    let mut seen: List[bool] = list.with_capacity(n)
+    list.fill(mut next, n, 0u64)
+    list.fill(mut seen, n, false)
+    let mut out: List[u32] = list.new()
+    let mut stack: List[u32] = [index]
+    seen[int.widen(index)] = true
+    while list.len(stack) > 0 {
+        let top = stack[list.len(stack) - 1]
+        let t: u64 = int.widen(top)
+        if next[t] == list.len(pack.entries[t].dependencies) {
+            let _ = list.pop(mut stack)
+            list.push(mut out, top)
+            continue
+        }
+        let child = pack.entries[t].dependencies[next[t]]
+        next[t] += 1
+        if !seen[int.widen(child)] {
+            seen[int.widen(child)] = true
+            list.push(mut stack, child)
+        }
+    }
+    take out
+}
+
+pub fn data(pack: Pack) -> View[Bytes] in pack noalloc {
+    bytebuf.as_bytes(pack.data)
+}

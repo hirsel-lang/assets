@@ -1,13 +1,13 @@
 pkg_v1.Package(
     name: "hirsel.ai/assets",
-    version: "1.5.0",
+    version: "1.6.0",
     min_hirsel: "0.6.0",
     description: Some(
-        "Build-time binary embedding, static HTTP assets, SPA fallback and live sites.",
+        "Build-time binary embedding, aligned asset packs, static HTTP assets, SPA fallback and live sites.",
     ),
     topics: Some(["http", "static-files", "spa", "assets", "embedding"]),
     charge: ChargeV1,
-    sources: [("assets.hirsel", "assets"), ("site.hirsel", "assets"), ("embed.hirsel", "embed")],
+    sources: [("assets.hirsel", "assets"), ("site.hirsel", "assets"), ("embed.hirsel", "embed"), ("pack.hirsel", "pack")],
     dependencies: [
         (
             "mime",
@@ -36,6 +36,7 @@ pkg_v1.Package(
             ("path_laws.hirsel", "laws"),
             ("request_laws.hirsel", "laws"),
             ("embed_laws.hirsel", "laws"),
+            ("pack_laws.hirsel", "laws"),
         ],
         root_limit: Some(134217728),
         grants: [
