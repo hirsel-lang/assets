@@ -141,6 +141,43 @@ pub fn add(
     Ok(())
 }
 
+fn has_chunk(b: Builder, name: String, data: Bytes) -> Result[bool, BuildError] {
+    let Some(entry) = map.get(b.items, name) else {
+        return Ok(false)
+    }
+    if entry.kind != Data
+        || entry.alignment != 1
+        || !list.is_empty(entry.dependencies)
+        || entry.data != data {
+        return Error(DuplicateName(string.from(name)))
+    }
+    Ok(true)
+}
+
+/// Store each distinct chunk once. Keep the returned names in order, including repeats,
+/// to reconstruct the asset. A conflicting entry leaves the builder unchanged.
+pub fn add_chunked(
+    mut b: Builder,
+    data: Bytes,
+    cfg: fastcdc.Config,
+) -> Result[List[String], BuildError] {
+    let mut pending = builder()
+    let mut names: List[String] = list.new()
+    for chunk in fastcdc.chunk_bytes(data, cfg) {
+        let part = list.slice(data, chunk.offset, chunk.offset + chunk.length)
+        let name = "chunks/\(std.sha256.hex(part))"
+        if !has_chunk(b, name, part)? && !has_chunk(pending, name, part)? {
+            add(mut pending, name, Data, 1, clone(part), list.new())?
+        }
+        list.push(mut names, take name)
+    }
+    let Builder(items: take items) = take pending
+    for take (take name, take item) in take items {
+        map.insert(mut b.items, take name, take item)
+    }
+    Ok(take names)
+}
+
 fn aligned(at: u64, alignment: u32) -> Option[u64] noalloc {
     let mask: u64 = int.widen(alignment) - 1
     let Some(n) = int.checked_add(at, mask) else {

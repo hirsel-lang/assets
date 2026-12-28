@@ -1,0 +1,202 @@
+fn cdc_data(size: u64) -> Bytes {
+    let mut data: Bytes = list.with_capacity(size + 7)
+    let mut g = std.rand.new(1, 2)
+    while list.len(data) < size {
+        list.put_word_le(mut data, std.rand.next(mut g))
+    }
+    list.truncate(mut data, size)
+    take data
+}
+
+@test
+fn fastcdc_size_validation() {
+    assert(result.is_err(fastcdc.config(0, 256, 1024)))
+    assert(result.is_err(fastcdc.config(65, 256, 1024)))
+    assert(result.is_err(fastcdc.config(64, 257, 1024)))
+    assert(result.is_err(fastcdc.config(64, 256, 1025)))
+    assert(result.is_err(fastcdc.config(256, 256, 1024)))
+    assert(result.is_err(fastcdc.config(64, 2048, 1024)))
+    assert(result.is_err(fastcdc.config(32, 256, 1024)))
+    assert(result.is_err(fastcdc.config(64, 128, 1024)))
+    assert(result.is_err(fastcdc.config(64, 256, 512)))
+    assert(result.is_err(fastcdc.config(2097152, 4194304, 16777216)))
+    assert(result.is_err(fastcdc.config(1048576, 8388608, 16777216)))
+    assert(result.is_err(fastcdc.config(1048576, 4194304, 33554432)))
+    assert(result.is_ok(fastcdc.config(1048576, 4194304, 16777216)))
+}
+
+fn chunk_slice(data: Bytes, chunk: fastcdc.Chunk) -> View[Bytes] in data noalloc {
+    list.slice(data, chunk.offset, chunk.offset + chunk.length)
+}
+
+fn length_digest(data: Bytes, cfg: fastcdc.Config) -> String {
+    let mut sizes: Bytes = list.new()
+    for chunk in fastcdc.chunk_bytes(data, cfg) {
+        list.put_word_le(mut sizes, chunk.length)
+    }
+    std.sha256.hex(sizes)
+}
+
+// SHA-256 of little-endian u64 lengths from Rust fastcdc 5.0.0, v2020::FastCDC::new.
+@test
+fn fastcdc_reference_boundaries() {
+    let data = cdc_data(4194304)
+    assert(
+        length_digest(list.slice(data, 0, 65537), result.unwrap(fastcdc.config(64, 256, 1024)))
+            == "f4c8f33daae8d90eb968ca778a412021411f643596372fdfa982b5d1e9e0c413",
+    )
+    assert(
+        length_digest(list.slice(data, 0, 4194303), result.unwrap(fastcdc.config(512, 2048, 8192)))
+            == "e1055c92a7b241fe491cf6710232c96ee0e52ae016fb8e85ade821ccf998297f",
+    )
+    assert(
+        length_digest(data, result.unwrap(fastcdc.config(2048, 8192, 32768)))
+            == "debdd06e4f658bd3e62054ed9d5ed77454998c583900ff6bd6159f5db8fe2268",
+    )
+}
+
+fn check_stream(data: Bytes, cfg: fastcdc.Config, expected: List[fastcdc.Chunk], width: u64) {
+    let mut g = std.rand.new(width, list.len(data))
+    let mut c = fastcdc.chunker(cfg)
+    let mut got: List[fastcdc.Chunk] = list.new()
+    let mut at = 0u64
+    while at < list.len(data) {
+        let size = if width == 0 {
+            std.rand.below(mut g, 65536) + 1
+        } else {
+            width
+        }
+        let end = std.order.min(at + size, list.len(data))
+        fastcdc.feed(mut c, list.slice(data, at, end), mut got)
+        at = end
+    }
+    fastcdc.feed(mut c, b"", mut got)
+    fastcdc.finish(mut c, mut got)
+    fastcdc.finish(mut c, mut got)
+    assert(got == expected)
+}
+
+@test
+fn fastcdc_round_trip_and_streaming() {
+    let data = cdc_data(4194304)
+    let cfg = result.unwrap(fastcdc.config(2048, 8192, 32768))
+    let sizes: List[u64] = [0, 1, 2047, 2048, 2049, 8191, 8192, 8193, 32767, 32768, 32769, 4194304]
+    for n in sizes {
+        let input = list.slice(data, 0, n)
+        let chunks = fastcdc.chunk_bytes(input, cfg)
+        let mut joined: Bytes = list.with_capacity(n)
+        for chunk in chunks {
+            assert(chunk.offset == list.len(joined))
+            assert(chunk.length > 0 && chunk.length <= 32768)
+            assert(chunk.length >= 2048 || chunk.offset + chunk.length == n)
+            list.append(mut joined, chunk_slice(input, chunk))
+        }
+        assert(joined == input)
+        check_stream(input, cfg, chunks, 1)
+        check_stream(input, cfg, chunks, 65536)
+        check_stream(input, cfg, chunks, 0)
+    }
+    let mut g = std.rand.new(17, 91)
+    for _ in 0u64 .. 32 {
+        let input = list.slice(data, 0, std.rand.below(mut g, 524289))
+        let avg = 256u64 << std.rand.below(mut g, 7)
+        let other = result.unwrap(fastcdc.config(avg / 4, avg, avg * 4))
+        check_stream(input, other, fastcdc.chunk_bytes(input, other), 0)
+    }
+}
+
+@test
+fn fastcdc_split_pair_and_forced_cut() {
+    let cfg = result.unwrap(fastcdc.config(2048, 8192, 32768))
+    let data = cdc_data(9754)
+    let mut c = fastcdc.chunker(cfg)
+    let mut out: List[fastcdc.Chunk] = list.new()
+    fastcdc.feed(mut c, list.slice(data, 0, 9753), mut out)
+    assert(list.is_empty(out))
+    fastcdc.finish(mut c, mut out)
+    assert(out == [fastcdc.Chunk(offset: 0, length: 9753)])
+    list.clear(mut out)
+    fastcdc.feed(mut c, list.slice(data, 0, 9753), mut out)
+    fastcdc.feed(mut c, list.slice(data, 9753, 9754), mut out)
+    assert(out == [fastcdc.Chunk(offset: 0, length: 9752)])
+    fastcdc.finish(mut c, mut out)
+    assert(out[1] == fastcdc.Chunk(offset: 9752, length: 2))
+    list.clear(mut out)
+    let zeroes: Bytes = list.filled(32768, 0u8)
+    fastcdc.feed(mut c, zeroes, mut out)
+    assert(out == [fastcdc.Chunk(offset: 0, length: 32768)])
+    fastcdc.finish(mut c, mut out)
+    assert(list.len(out) == 1)
+}
+
+fn check_reuse(original: Bytes, edited: Bytes, removed: u64, inserted: u64) {
+    let cfg = result.unwrap(fastcdc.config(2048, 8192, 32768))
+    let before = fastcdc.chunk_bytes(original, cfg)
+    let after = fastcdc.chunk_bytes(edited, cfg)
+    let mut j = 0u64
+    let mut downstream = 0u64
+    let mut reused = 0u64
+    for chunk in before {
+        if chunk.offset < 31 + removed {
+            continue
+        }
+        downstream += 1
+        let shifted = chunk.offset - removed + inserted
+        while j < list.len(after) && after[j].offset < shifted {
+            j += 1
+        }
+        if j < list.len(after)
+            && after[j].offset == shifted
+            && after[j].length == chunk.length
+            && std.sha256.hash(chunk_slice(original, chunk))
+                == std.sha256.hash(chunk_slice(edited, after[j])) {
+            reused += 1
+        }
+    }
+    assert(downstream > 400)
+    assert(reused * 10 >= downstream * 9)
+}
+
+@test
+fn fastcdc_downstream_reuse_after_edits() {
+    let data = cdc_data(4194304)
+    let mut inserted = clone(list.slice(data, 0, 31))
+    list.append(mut inserted, b"added")
+    list.append(mut inserted, list.slice(data, 31, list.len(data)))
+    check_reuse(data, inserted, 0, 5)
+    let mut deleted = clone(list.slice(data, 0, 31))
+    list.append(mut deleted, list.slice(data, 48, list.len(data)))
+    check_reuse(data, deleted, 17, 0)
+}
+
+@test
+fn fastcdc_pack_deduplication() {
+    let cfg = result.unwrap(fastcdc.config(64, 256, 1024))
+    let data: Bytes = list.filled(2051, 0u8)
+    let tail = list.slice(data, 2048, 2051)
+    let mut b = pack.builder()
+    assert(list.is_empty(result.unwrap(pack.add_chunked(mut b, b"", cfg))))
+    let names = result.unwrap(pack.add_chunked(mut b, data, cfg))
+    assert(list.len(names) == 3 && names[0] == names[1])
+    assert(result.unwrap(pack.add_chunked(mut b, tail, cfg)) == [clone(names[2])])
+    let raw = result.unwrap(pack.build(b))
+    let mut reverse = pack.builder()
+    let _ = result.unwrap(pack.add_chunked(mut reverse, tail, cfg))
+    assert(result.unwrap(pack.add_chunked(mut reverse, data, cfg)) == names)
+    assert(bytebuf.as_bytes(result.unwrap(pack.build(reverse))) == bytebuf.as_bytes(raw))
+    let p = result.unwrap(pack.open(take raw, ROOMY))
+    result.unwrap(pack.verify(p))
+    assert(list.len(pack.entries(p)) == 2)
+    let mut joined: Bytes = list.new()
+    for name in names {
+        let part = pack.payload(p, option.unwrap(pack.find(p, name)))
+        assert(name == "chunks/\(std.sha256.hex(part))")
+        list.append(mut joined, part)
+    }
+    assert(joined == data)
+    let mut conflict = pack.builder()
+    result.unwrap(pack.add(mut conflict, names[2], Data, 1, clone(b"wrong"), list.new()))
+    let prior = result.unwrap(pack.build(conflict))
+    assert(result.is_err(pack.add_chunked(mut conflict, data, cfg)))
+    assert(bytebuf.as_bytes(result.unwrap(pack.build(conflict))) == bytebuf.as_bytes(prior))
+}

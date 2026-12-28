@@ -52,6 +52,12 @@ jobs:
         hirsel.ai/assets@1/laws/pack_opens_only_its_one_encoding
         hirsel.ai/assets@1/laws/pack_dependencies_load_first_and_cannot_cycle
         hirsel.ai/assets@1/laws/embedded_pack_source_holds_the_same_bytes
+        hirsel.ai/assets@1/laws/fastcdc_size_validation
+        hirsel.ai/assets@1/laws/fastcdc_reference_boundaries
+        hirsel.ai/assets@1/laws/fastcdc_round_trip_and_streaming
+        hirsel.ai/assets@1/laws/fastcdc_split_pair_and_forced_cut
+        hirsel.ai/assets@1/laws/fastcdc_downstream_reuse_after_edits
+        hirsel.ai/assets@1/laws/fastcdc_pack_deduplication
         hirsel.ai/assets@1/laws/embed_rejects_links
         hirsel.ai/assets@1/laws/embed_rejects_names_and_injection
-      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 23}'
+      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 35}'

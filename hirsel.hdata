@@ -1,51 +1,61 @@
-pkg_v1.Package(
-    name: "hirsel.ai/assets",
-    version: "1.6.0",
-    min_hirsel: "0.6.0",
-    description: Some(
-        "Build-time binary embedding, aligned asset packs, static HTTP assets, SPA fallback and live sites.",
-    ),
-    topics: Some(["http", "static-files", "spa", "assets", "embedding"]),
-    charge: ChargeV1,
-    sources: [("assets.hirsel", "assets"), ("site.hirsel", "assets"), ("embed.hirsel", "embed"), ("pack.hirsel", "pack")],
-    dependencies: [
-        (
-            "mime",
-            Published(
-                package: "hirsel.ai/mime",
-                major: 1,
-                root: "sha256:01014244059e875052fdc3eaf3bef9f38d8bdf22b3343affde7f6469bd6c1465",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/mime",
-                    rev: "937d843eae7cf735e757998a7888f0db07dec719",
-                    reference: None,
-                    dir: None,
-                ),
-                authority: [],
-            ),
+pkg_v1.Workspace(
+    members: ["bench"],
+    root_package: Some(Package(
+        name: "hirsel.ai/assets",
+        version: "1.7.0",
+        min_hirsel: "0.6.0",
+        description: Some(
+            "Build-time embedding, FastCDC chunking, aligned asset packs, static HTTP assets, SPA fallback and live sites.",
         ),
-        ("std", Toolchain(package: "std", major: 1, authority: [])),
-    ],
-    tests: Some(Tests(
+        topics: Some(["http", "static-files", "spa", "assets", "embedding"]),
+        charge: ChargeV1,
         sources: [
-            ("laws.hirsel", "laws"),
-            ("conformance_laws.hirsel", "laws"),
-            ("site_laws.hirsel", "laws"),
-            ("sidecar_laws.hirsel", "laws"),
-            ("replace_laws.hirsel", "laws"),
-            ("path_laws.hirsel", "laws"),
-            ("request_laws.hirsel", "laws"),
-            ("embed_laws.hirsel", "laws"),
-            ("pack_laws.hirsel", "laws"),
+            ("assets.hirsel", "assets"),
+            ("site.hirsel", "assets"),
+            ("embed.hirsel", "embed"),
+            ("pack.hirsel", "pack"),
+            ("fastcdc.hirsel", "fastcdc"),
         ],
-        root_limit: Some(134217728),
-        grants: [
-            Clock,
-            Tasks,
-            Dir("."),
-            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-            Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+        dependencies: [
+            (
+                "mime",
+                Published(
+                    package: "hirsel.ai/mime",
+                    major: 1,
+                    root: "sha256:01014244059e875052fdc3eaf3bef9f38d8bdf22b3343affde7f6469bd6c1465",
+                    locator: Git(
+                        url: "https://github.com/hirsel-lang/mime",
+                        rev: "937d843eae7cf735e757998a7888f0db07dec719",
+                        reference: None,
+                        dir: None,
+                    ),
+                    authority: [],
+                ),
+            ),
+            ("std", Toolchain(package: "std", major: 1, authority: [])),
         ],
-        runs: [],
+        tests: Some(Tests(
+            sources: [
+                ("laws.hirsel", "laws"),
+                ("conformance_laws.hirsel", "laws"),
+                ("site_laws.hirsel", "laws"),
+                ("sidecar_laws.hirsel", "laws"),
+                ("replace_laws.hirsel", "laws"),
+                ("path_laws.hirsel", "laws"),
+                ("request_laws.hirsel", "laws"),
+                ("embed_laws.hirsel", "laws"),
+                ("pack_laws.hirsel", "laws"),
+                ("fastcdc_laws.hirsel", "laws"),
+            ],
+            root_limit: Some(134217728),
+            grants: [
+                Clock,
+                Tasks,
+                Dir("."),
+                Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            ],
+            runs: [],
+        )),
     )),
 )

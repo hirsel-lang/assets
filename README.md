@@ -1,6 +1,7 @@
 # hirsel.ai/assets
 
 `hirsel.ai/assets@1` [embeds files in Hirsel source](#embedding-at-build-time),
+[deduplicates asset packs with FastCDC](#content-defined-chunks),
 serves static HTTP assets and SPA shells, and builds responses for a site on a
 WebSocket listener. It depends on `std@1` and `hirsel.ai/mime@1` and requests
 no ambient authority.
@@ -113,6 +114,50 @@ fn level(take crate: Bytes, take skin: Bytes, mut b: assets.embed.Bundle) {
   With `false` the module holds only the pack's SHA-256, and
   `level(take data)` accepts exactly that pack at run time. Packs are not part of
   the bundle's `get`.
+
+## Content-defined chunks
+
+`assets.fastcdc` splits a byte sequence at content-dependent boundaries. It
+uses the FastCDC 2020 two-byte Gear scan with level 1 normalization. It skips
+the minimum prefix, tests a stricter mask up to the target size and a looser
+one thereafter, and forces a cut at the maximum. All three sizes must be
+strictly increasing powers of two. The minimum may be 64 B to 1 MiB, the
+target 256 B to 4 MiB, and the maximum 1 KiB to 16 MiB.
+
+```hirsel
+fn split(data: Bytes) -> List[assets.fastcdc.Chunk] {
+    let cfg = result.unwrap(assets.fastcdc.config(2048, 8192, 32768))
+    assets.fastcdc.chunk_bytes(data, cfg)
+}
+
+fn split_stream(parts: List[Bytes]) -> List[assets.fastcdc.Chunk] {
+    let cfg = result.unwrap(assets.fastcdc.config(2048, 8192, 32768))
+    let mut c = assets.fastcdc.chunker(cfg)
+    let mut out: List[assets.fastcdc.Chunk] = list.new()
+    for part in parts {
+        assets.fastcdc.feed(mut c, part, mut out)
+    }
+    assets.fastcdc.finish(mut c, mut out)
+    take out
+}
+```
+
+Both functions return the same `offset` and `length` ranges for the same
+concatenated input. Empty input yields no ranges. The last range can be
+shorter than the minimum. The chunker holds constant space and retains no
+input bytes. Consumers can drain `out` after each feed. Keep the unconsumed
+bytes separately if you need the payloads. Call `finish` to emit the tail
+and reset the offset for the next asset.
+
+`assets.pack.add_chunked(mut b, data, cfg)` stores each distinct payload
+as a `Data` entry named `chunks/<lowercase SHA-256>`. It returns the ordered
+list of names, including repeats. Keep that list with the asset and
+concatenate `pack.payload(p, option.unwrap(pack.find(p, name)))` in order
+to recover it. The pack's dependency list is sorted and cannot represent
+repetitions. Calls with the same builder share chunks across assets.
+A conflicting entry returns `DuplicateName` without changing the builder.
+
+The [benchmark](bench/README.md) measures one-shot and streaming throughput.
 
 ## Building a manifest
 
@@ -264,6 +309,12 @@ With `sdk: true`, a path the callback leaves unclaimed can select a file under
 inventory produces 500. Unlisted and invalid paths produce 404.
 
 ## Laws
+
+`fastcdc_laws.hirsel` checks boundaries against Rust FastCDC 5.0.0, reconstructs
+inputs up to 4 MiB and varies the feed size from one byte to 64 KiB. After
+an insertion or deletion it checks that at least 90% of downstream ranges
+match at their shifted offsets with the same lengths and SHA-256 hashes.
+It also reconstructs a deduplicated pack and checks insertion-order independence.
 
 `embed_laws.hirsel` round-trips empty, one-byte, all-byte and 256 KiB
 payloads through all three encodings. It checks the generated source,

@@ -1,0 +1,42 @@
+const SIZE: u64 = 4194304
+
+fn ranges(data: Bytes, cfg: assets.fastcdc.Config, mode: String) -> List[assets.fastcdc.Chunk] {
+    if mode == "batch" {
+        return assets.fastcdc.chunk_bytes(data, cfg)
+    }
+    let mut c = assets.fastcdc.chunker(cfg)
+    let mut chunks: List[assets.fastcdc.Chunk] = list.new()
+    let mut at = 0u64
+    while at < list.len(data) {
+        let end = std.order.min(at + 65536, list.len(data))
+        assets.fastcdc.feed(mut c, list.slice(data, at, end), mut chunks)
+        at = end
+    }
+    assets.fastcdc.finish(mut c, mut chunks)
+    take chunks
+}
+
+pub fn main(argv: Args, clock: Clock, out: Stdout) -> Result[(), WriteError] waits {
+    let mode = option.unwrap(args.get(argv, 0))
+    assert(mode == "batch" || mode == "stream")
+    let rounds: u64 = result.unwrap(int.parse(option.unwrap(args.get(argv, 1))))
+    let cfg = result.unwrap(assets.fastcdc.config(2048, 8192, 32768))
+    let mut data: Bytes = list.with_capacity(SIZE)
+    let mut g = std.rand.new(1, 2)
+    while list.len(data) < SIZE {
+        list.put_word_le(mut data, std.rand.next(mut g))
+    }
+    let mut check = 0u64
+    let start = host.mono_ns(clock)
+    for _ in 0u64 .. rounds {
+        for chunk in ranges(data, cfg, mode) {
+            check += chunk.offset ^ chunk.length
+        }
+    }
+    let ns = host.mono_ns(clock) - start
+    assert(check == 883332592 * rounds)
+    let total = SIZE * rounds
+    stdout.write(
+        out, "\(mode) \(total) bytes \(ns) ns \(total * 1000 / std.order.max(ns, 1)) MB/s checksum \(check)\n",
+    )
+}
