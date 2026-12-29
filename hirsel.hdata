@@ -2,7 +2,7 @@ pkg_v1.Workspace(
     members: ["bench"],
     root_package: Some(Package(
         name: "hirsel.ai/assets",
-        version: "1.7.0",
+        version: "1.8.0",
         min_hirsel: "0.6.0",
         description: Some(
             "Build-time embedding, FastCDC chunking, aligned asset packs, static HTTP assets, SPA fallback and live sites.",
