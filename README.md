@@ -293,7 +293,9 @@ directory is optional. Files resolve against the parent on each request, so
 replacing the public directory takes effect on the next request.
 
 Before an upgrade, route ordinary site requests to
-`respond_site(method, target, site, report)`. The optional stderr grant receives
+`respond_site_request(req, site, report)` (or `respond_site(method, target, site, report)`
+when no request headers are available, or `respond_site_encoded(method, target, weights, site, report)`
+with parsed `Accept-Encoding` weights). The optional stderr grant receives
 diagnostics for selection or file lookup errors. Only GET and HEAD select files.
 Site replies carry `Cache-Control: no-store` and
 `X-Content-Type-Options: nosniff`. For a fixed body such as a readiness reply,
@@ -303,10 +305,15 @@ same headers. A caller can pass either response to
 connection handles framing and streams file spans through its own buffer.
 
 With `sdk: true`, a path the callback leaves unclaimed can select a file under
-`/sdk/<package>/`. The file must be a JavaScript or WebAssembly module, or named
-`manifest.json` or `modules.json`, and it must be listed in that package's
-`modules.json`. The inventory may be at most 64 KiB. An oversized or malformed
-inventory produces 500. Unlisted and invalid paths produce 404.
+`/sdk/<package>/`. The file must be a JavaScript or WebAssembly module, a
+`.js.map` source map, or named `manifest.json` or `modules.json`, and it must be
+listed in that package's `modules.json`. The inventory may be at most 64 KiB. An
+oversized or malformed inventory produces 500. Unlisted and invalid paths (including
+direct `.br` or `.gz` URLs) produce 404. Through `respond_site_request` or
+`respond_site_encoded`, if regular `.br` or `.gz` siblings sit beside a listed SDK
+file, `Accept-Encoding` negotiates the representation via `std.http1.negotiate`
+and sends `Content-Encoding` and `Vary: Accept-Encoding` (or 406 when nothing
+available is acceptable).
 
 ## Laws
 

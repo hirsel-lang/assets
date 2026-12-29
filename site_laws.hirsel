@@ -207,3 +207,185 @@ fn site_sdk_inventory(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), (
         "the site missed an escaped module name or retained it after an inventory rewrite",
     )
 }
+
+fn site_http_reply(
+    req: std.http.Request,
+    scratch: Region,
+    mut out: std.http.Responder,
+    state: Dir,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let site = assets.Site(dir: state, path: ".", find: site_file, sdk: true)
+    Ok(Reply(assets.respond_site_request(req, site, None)?))
+}
+
+type SiteHttpServer: send {
+    listener: Listener,
+    c: Clock,
+    tasks: Tasks,
+    dir: Dir,
+    stop: Receiver[u64],
+}
+
+fn serve_site_http(take job: SiteHttpServer) waits {
+    let (errors, _) = provide.stderr(bytes 0, None)
+    let SiteHttpServer(listener: take listener, c, tasks, dir, stop: take stop) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: std.router.Builder[Dir] = std.router.builder()
+    result.unwrap(std.router.add(mut routes, "GET", "/{path...}", std.router.raw(site_http_reply)))
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 4
+    cfg.http_max = 4
+    cfg.conns_max = 4
+    cfg.ip_sockets_max = 4
+    cfg.handler_bytes = 65536
+    result
+        .unwrap(std.http.serve_with_stop(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        errors,
+        take cfg,
+        result.unwrap(std.router.build(take routes)),
+        dir,
+        take stop,
+    ))
+}
+
+@test
+fn site_sdk_precompressed(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let d = scratch(root, "site-sdk-precompressed-")
+    result.unwrap(std.dir.create_dir(d, "sdk"))
+    result.unwrap(std.dir.create_dir(d, "sdk/client"))
+    result
+        .unwrap(std.file.write(
+        d,
+        "sdk/client/modules.json",
+        b"[\"client.js\",\"client.js.map\",\"plain.js\"]",
+    ))
+    let js = b"export const answer = 42;\n"
+    let br = b"\x0b\x0c\x80brotli-bytes"
+    let gz = b"\x1f\x8b\x08gzip-bytes"
+    let sourcemap = b"{\"version\":3,\"sources\":[]}"
+    result.unwrap(std.file.write(d, "sdk/client/client.js", js))
+    result.unwrap(std.file.write(d, "sdk/client/client.js.br", br))
+    result.unwrap(std.file.write(d, "sdk/client/client.js.gz", gz))
+    result.unwrap(std.file.write(d, "sdk/client/client.js.map", sourcemap))
+    result.unwrap(std.file.write(d, "sdk/client/plain.js", b"export const p = 1;\n"))
+    let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (stop, stopped): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        SiteHttpServer(
+            listener: take listener,
+            c,
+            tasks,
+            dir: host.read_only(d),
+            stop: take stopped,
+        ),
+        serve_site_http,
+    )
+    let as_br = exchange(
+        n,
+        c,
+        address,
+        "GET",
+        "/sdk/client/client.js",
+        "Accept-Encoding: gzip, br\r\n",
+    )
+    let as_gz = exchange(n, c, address, "GET", "/sdk/client/client.js", "Accept-Encoding: gzip\r\n")
+    let prefer_gz = exchange(
+        n,
+        c,
+        address,
+        "GET",
+        "/sdk/client/client.js",
+        "Accept-Encoding: br;q=0.5, gzip;q=1.0\r\n",
+    )
+    let as_id = exchange(n, c, address, "GET", "/sdk/client/client.js", "")
+    let refused_enc = exchange(
+        n,
+        c,
+        address,
+        "GET",
+        "/sdk/client/client.js",
+        "Accept-Encoding: *;q=0\r\n",
+    )
+    let head_br = exchange(
+        n,
+        c,
+        address,
+        "HEAD",
+        "/sdk/client/client.js",
+        "Accept-Encoding: br\r\n",
+    )
+    let plain = exchange(
+        n,
+        c,
+        address,
+        "GET",
+        "/sdk/client/plain.js",
+        "Accept-Encoding: gzip, br\r\n",
+    )
+    let map_reply = exchange(
+        n,
+        c,
+        address,
+        "GET",
+        "/sdk/client/client.js.map",
+        "Accept-Encoding: br\r\n",
+    )
+    let direct_br = exchange(
+        n,
+        c,
+        address,
+        "GET",
+        "/sdk/client/client.js.br",
+        "Accept-Encoding: br\r\n",
+    )
+    let direct_gz = exchange(
+        n,
+        c,
+        address,
+        "GET",
+        "/sdk/client/client.js.gz",
+        "Accept-Encoding: gzip\r\n",
+    )
+    result.unwrap(channel.send(stop, 0))
+    result.unwrap(task.join(take server))
+    holds(
+        status(as_br) == 200
+            && body(as_br) == br
+            && field_is(as_br, "Content-Encoding", "br")
+            && field_is(as_br, "Vary", "Accept-Encoding")
+            && field_is(as_br, "Content-Type", "text/javascript; charset=utf-8")
+            && status(as_gz) == 200
+            && body(as_gz) == gz
+            && field_is(as_gz, "Content-Encoding", "gzip")
+            && field_is(as_gz, "Vary", "Accept-Encoding")
+            && status(prefer_gz) == 200
+            && body(prefer_gz) == gz
+            && field_is(prefer_gz, "Content-Encoding", "gzip")
+            && status(as_id) == 200
+            && body(as_id) == js
+            && field_is(as_id, "Content-Encoding", "")
+            && field_is(as_id, "Vary", "Accept-Encoding")
+            && status(refused_enc) == 406
+            && field_is(refused_enc, "Vary", "Accept-Encoding")
+            && body(refused_enc) == b""
+            && status(head_br) == 200
+            && body(head_br) == b""
+            && field_is(head_br, "Content-Encoding", "br")
+            && field_is(head_br, "Content-Length", decimal(list.len(br)))
+            && status(plain) == 200
+            && body(plain) == b"export const p = 1;\n"
+            && field_is(plain, "Content-Encoding", "")
+            && status(map_reply) == 200
+            && body(map_reply) == sourcemap
+            && field_is(map_reply, "Content-Type", "application/json")
+            && status(direct_br) == 404
+            && status(direct_gz) == 404,
+        "SDK site serving did not negotiate .br/.gz siblings or protect direct sidecar paths",
+    )
+}

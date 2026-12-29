@@ -42,6 +42,7 @@ jobs:
         hirsel.ai/assets@1/laws/sidecar_drift
         hirsel.ai/assets@1/laws/site_live_release_and_head
         hirsel.ai/assets@1/laws/site_sdk_inventory
+        hirsel.ai/assets@1/laws/site_sdk_precompressed
         hirsel.ai/assets@1/laws/spa_fallback_and_status
         hirsel.ai/assets@1/laws/validators
         hirsel.ai/assets@1/laws/embed_binary_round_trip
@@ -60,4 +61,4 @@ jobs:
         hirsel.ai/assets@1/laws/fastcdc_pack_deduplication
         hirsel.ai/assets@1/laws/embed_rejects_links
         hirsel.ai/assets@1/laws/embed_rejects_names_and_injection
-      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 35}'
+      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 36}'

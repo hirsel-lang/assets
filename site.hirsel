@@ -86,7 +86,9 @@ fn sdk_asset(root: Dir, base: String, path: Bytes) -> Result[Option[SiteAsset], 
     }
     let content_type = if string.ends_with(module, ".js") {
         "text/javascript; charset=utf-8"
-    } else if module == "manifest.json" || module == "modules.json" {
+    } else if module == "manifest.json"
+        || module == "modules.json"
+        || string.ends_with(module, ".js.map") {
         "application/json"
     } else if string.ends_with(module, ".wasm") {
         "application/wasm"
@@ -99,16 +101,12 @@ fn sdk_asset(root: Dir, base: String, path: Bytes) -> Result[Option[SiteAsset], 
     std.path.join(mut inventory, folder) ?=> |_| ()
     string.push(mut inventory, "/modules.json")
     let mut text = string.new()
-    match std.file.read_string_bounded(root, mut text, inventory, 65536u64) {
-        Ok(()) => {},
-        Error(ReadError(Io(NotFound))) => return Ok(None),
-        Error(
-            std.file.ReadError(
-                std.file.Io(NotFound | Denied | Exists | Closed | Other(..) | NoSpace)
-                    | std.file.NotUtf8,
-            )
-                | std.file.TooLarge(..),
-        ) => return Error(()),
+    let read = std.file.read_string_bounded(root, mut text, inventory, 65536u64)
+    if let Error(ReadError(Io(NotFound))) = read {
+        return Ok(None)
+    }
+    if result.is_err(read) {
+        return Error(())
     }
     if lists_module(text, module) ?=> |_| () {
         std.path.join(mut folder, module) ?=> |_| ()
@@ -163,12 +161,48 @@ fn target_path(target: Bytes) -> View[Bytes] in target noalloc {
     view target
 }
 
-/// Builds the site's fixed-length GET or HEAD response. Selection
-/// sees the origin-form path without its query or fragment. The connection owns
-/// HEAD body suppression and transmission via std.http.write_stream_response.
-pub fn respond_site(
+fn site_not_acceptable() -> Result[std.http.Response, std.http.HandlerError] {
+    let mut reply = std.http.response(406, b"", true)?
+    plain_field(mut reply, b"Vary", b"Accept-Encoding")?
+    Ok(take reply)
+}
+
+fn stat_regular_sibling(root: Dir, name: String) -> Result[Option[(u64, i64, u64)], ()] waits {
+    match std.dir.stat(root, name) {
+        Ok(Stat(kind: File, size, modified_ns, inode)) => Ok(Some((size, modified_ns, inode))),
+        Error(NotFound) => Ok(None),
+        Ok(Stat(kind: Directory | Symlink | Other, size: _, modified_ns: _, inode: _))
+            | Error(Denied | Exists | Closed | Other(..) | NoSpace) => Error(()),
+    }
+}
+
+fn site_file_response(
+    root: Dir,
+    take path: String,
+    size: u64,
+    modified_ns: i64,
+    inode: u64,
+    content_type: String,
+    encoding: Option[Bytes],
+    vary: bool,
+) -> Result[std.http.Response, std.http.HandlerError] {
+    // A live site may be edited in place at any time.
+    let mut reply = disk_payload(200, root, take path, size, modified_ns, inode, 0, size, InPlace)?
+    site_fields(mut reply, content_type)?
+    if let Some(coding) = encoding {
+        plain_field(mut reply, b"Content-Encoding", coding)?
+    }
+    if vary {
+        plain_field(mut reply, b"Vary", b"Accept-Encoding")?
+    }
+    Ok(take reply)
+}
+
+fn respond_site_with(
     method: Bytes,
     target: Bytes,
+    q: std.http1.EncodingWeights,
+    negotiate: bool,
     site: Site,
     report: Option[Stderr],
 ) -> Result[std.http.Response, std.http.HandlerError] waits {
@@ -197,10 +231,10 @@ pub fn respond_site(
             (site.find)(path)
         },
     )
-    let asset = match take found {
-        Ok(Ok(Some(take item))) => take item,
+    let (asset, from_sdk) = match take found {
+        Ok(Ok(Some(take item))) => (take item, false),
         Ok(Ok(None)) if site.sdk => match sdk_asset(root, base, path) {
-            Ok(Some(take item)) => take item,
+            Ok(Some(take item)) => (take item, true),
             Ok(None) => return std.http.response(404, b"", true),
             Error(
                 _,
@@ -214,27 +248,114 @@ pub fn respond_site(
     if let Error(_) = std.path.join(mut name, asset.name) {
         return site_failed(report, "assets: invalid site file path\n")
     }
-    match std.dir.stat(root, name) {
-        Ok(Stat(kind: File, size, modified_ns, inode)) => {
-            // A live site may be edited in place at any time.
-            let mut reply = disk_payload(
-                200,
-                root,
-                take name,
-                size,
-                modified_ns,
-                inode,
-                0,
-                size,
-                InPlace,
-            )?
-            site_fields(mut reply, asset.content_type)?
-            Ok(take reply)
-        },
-        Error(NotFound) => std.http.response(404, b"", true),
-        Ok(Stat(kind: File | Directory | Symlink | Other, size: _, modified_ns: _, inode: _))
+    let (size, modified_ns, inode) = match std.dir.stat(root, name) {
+        Ok(Stat(kind: File, size, modified_ns, inode)) => (size, modified_ns, inode),
+        Error(NotFound) => return std.http.response(404, b"", true),
+        Ok(Stat(kind: Directory | Symlink | Other, size: _, modified_ns: _, inode: _))
             | Error(
-                NotFound | Denied | Exists | Closed | Other(..) | NoSpace,
-            ) => site_failed(report, "assets: could not stat regular site file\n"),
+                Denied | Exists | Closed | Other(..) | NoSpace,
+            ) => return site_failed(report, "assets: could not stat regular site file\n"),
     }
+    if from_sdk && negotiate {
+        let mut br_name = string.from(name)
+        string.push(mut br_name, ".br")
+        let Ok(br_info) = stat_regular_sibling(root, br_name) else {
+            return site_failed(report, "assets: could not stat compressed SDK file\n")
+        }
+        let mut gz_name = string.from(name)
+        string.push(mut gz_name, ".gz")
+        let Ok(gz_info) = stat_regular_sibling(root, gz_name) else {
+            return site_failed(report, "assets: could not stat compressed SDK file\n")
+        }
+        let has_br = option.is_some(br_info)
+        let has_gz = option.is_some(gz_info)
+        let Some(
+            coding,
+        ) = std.http1.negotiate(q, std.http1.codings(true, has_gz, false, has_br)) else {
+            return site_not_acceptable()
+        }
+        match coding {
+            std.http1.Brotli => {
+                let (s, m, i) = option.unwrap(br_info)
+                return site_file_response(
+                    root,
+                    take br_name,
+                    s,
+                    m,
+                    i,
+                    asset.content_type,
+                    Some(b"br"),
+                    true,
+                )
+            },
+            std.http1.Gzip => {
+                let (s, m, i) = option.unwrap(gz_info)
+                return site_file_response(
+                    root,
+                    take gz_name,
+                    s,
+                    m,
+                    i,
+                    asset.content_type,
+                    Some(b"gzip"),
+                    true,
+                )
+            },
+            std.http1.Identity | std.http1.Zstd => {
+                return site_file_response(
+                    root,
+                    take name,
+                    size,
+                    modified_ns,
+                    inode,
+                    asset.content_type,
+                    None,
+                    has_br || has_gz,
+                )
+            },
+        }
+    }
+    site_file_response(root, take name, size, modified_ns, inode, asset.content_type, None, false)
+}
+
+/// Builds the site's fixed-length GET or HEAD response. Selection
+/// sees the origin-form path without its query or fragment. The connection owns
+/// HEAD body suppression and transmission via std.http.write_stream_response.
+pub fn respond_site(
+    method: Bytes,
+    target: Bytes,
+    site: Site,
+    report: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    respond_site_with(method, target, std.http1.encoding_weights(), false, site, report)
+}
+
+/// Builds the site's GET or HEAD response with `Accept-Encoding` negotiation for
+/// precompressed `.br` and `.gz` siblings under the SDK mount (`site.sdk`).
+pub fn respond_site_encoded(
+    method: Bytes,
+    target: Bytes,
+    accept_encoding: std.http1.EncodingWeights,
+    site: Site,
+    report: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    respond_site_with(method, target, accept_encoding, true, site, report)
+}
+
+/// Builds the site's GET or HEAD response from an HTTP request, negotiating
+/// precompressed `.br` and `.gz` siblings under the SDK mount (`site.sdk`) by
+/// the request's `Accept-Encoding` header fields.
+pub fn respond_site_request(
+    req: std.http.Request,
+    site: Site,
+    report: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    respond_site_with(
+        std.http.method(req),
+        std.http.target(req),
+        qualities(req),
+        true,
+        site,
+        report,
+    )
 }
