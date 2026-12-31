@@ -17,7 +17,7 @@ fn renamed_replacement_with_the_old_size_and_time(
     n: Net,
     c: Clock,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> Result[(), ()] {
     let d = scratch(root, "renamed-replacement-")
     let mut at = 0u64
     let mut paired = false
@@ -142,7 +142,7 @@ fn answered(
 }
 
 /// Returns the first request with a wrong answer, or how many were answered.
-fn read_while_replaced(take job: Reader) -> Result[u64, String] waits {
+fn read_while_replaced(take job: Reader) -> Result[u64, String] {
     let versions: List[Bytes] = [patterned(VERSION_BYTES, 0), patterned(VERSION_BYTES, 1)]
     let packed = gzip_of(versions[0])
     let first = tag_of(versions[0])
@@ -194,7 +194,7 @@ fn mixed_requests_while_a_file_is_replaced(
     n: Net,
     c: Clock,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> Result[(), ()] {
     let d = scratch(root, "mixed-requests-")
     let versions: List[Bytes] = [patterned(VERSION_BYTES, 0), patterned(VERSION_BYTES, 1)]
     let packed = gzip_of(versions[0])

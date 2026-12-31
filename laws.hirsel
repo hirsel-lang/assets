@@ -5,7 +5,7 @@
 // are checked by decoding them with std.flate.
 /// A fresh directory under root, so laws never share fixture paths. The `.law-`
 /// prefix keeps the directories out of version control (see .gitignore).
-pub fn scratch(root: Dir, prefix: String) -> Dir waits {
+pub fn scratch(root: Dir, prefix: String) -> Dir {
     let mut name = string.with_capacity(string.byte_len(prefix) + 40)
     string.push(mut name, ".law-")
     string.push(mut name, prefix)
@@ -24,7 +24,7 @@ fn asset_reply(
     scratch: Region,
     mut out: std.http.Responder,
     state: assets.Manifest,
-) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     let mut reply = assets.respond(req, state)?
     if std.http.response_status(reply) == 404 {
         std.http.header(mut reply, b"X-Asset-Miss", b"1")?
@@ -41,7 +41,7 @@ type Server: send {
     handler_bytes: u64,
 }
 
-fn serve(take job: Server) waits {
+fn serve(take job: Server) {
     let (errors, _) = provide.stderr(bytes 0, None)
     let Server(
         listener: take listener,
@@ -86,7 +86,7 @@ fn start(
     tasks: Tasks,
     take files: assets.Manifest,
     handler_bytes: u64,
-) -> Running waits {
+) -> Running {
     let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (stop, stopped): (Sender[u64], Receiver[u64]) = channel.new(1)
     let server = task.spawn(
@@ -105,7 +105,7 @@ fn start(
     Running(address, server: take server, stop: take stop)
 }
 
-fn finish(take running: Running) waits {
+fn finish(take running: Running) {
     let Running(server: take server, stop: take stop, ..) = take running
     result.unwrap(channel.send(stop, 0))
     result.unwrap(task.join(take server))
@@ -130,7 +130,7 @@ fn exchange(
     method: String,
     target: String,
     fields: String,
-) -> Reply waits {
+) -> Reply {
     exchange_with(n, c, address, method, target, fields, 2162688, None)
 }
 
@@ -143,7 +143,7 @@ fn exchange_with(
     fields: String,
     capacity: u64,
     take edit: Option[Edit],
-) -> Reply waits {
+) -> Reply {
     let mut ask = string.from(method)
     string.push(mut ask, " ")
     string.push(mut ask, target)
@@ -242,7 +242,7 @@ fn media_range(
     status_is: u16,
     range: String,
     payload: Bytes,
-) -> bool waits {
+) -> bool {
     let r = exchange(n, c, address, "GET", asset_path, fields)
     status(r) == status_is
         && body(r) == payload
@@ -256,7 +256,7 @@ fn media_range(
 /// An oversized suffix covers all five bytes. An empty file has no byte at position 0.
 /// A gzip sibling is the gzip representation, and ranges apply to the encoded bytes.
 @test
-fn dir_ranges(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn dir_ranges(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "dir-ranges-")
     result.unwrap(std.dir.create_dir(d, "music"))
     result.unwrap(std.file.write(d, "music/demo.MP3", b"hello"))
@@ -333,7 +333,7 @@ fn served(
     address: Addr,
     asset_path: String,
     name: String,
-) -> Option[Bytes] waits {
+) -> Option[Bytes] {
     let mut expected: Bytes = list.new()
     result.unwrap(std.file.read(d, mut expected, name))
     let tag = string.into_bytes("\"\(std.sha256.hex(expected))\"")
@@ -365,7 +365,7 @@ fn patterned(size: u64, salt: u64) -> Bytes {
 /// ETag, within a 4096-byte handler budget, and the fingerprinted name of the hashed
 /// version must no longer resolve.
 @test
-fn dir_edit(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn dir_edit(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "dir-edit-")
     result.unwrap(std.dir.create_dir(d, "sdk"))
     let name = "sdk/entries.js"
@@ -412,7 +412,7 @@ fn replaced_mid_send(
     name: String,
     take before: Bytes,
     take after: Bytes,
-) -> bool waits {
+) -> bool {
     result.unwrap(std.file.write(d, name, before))
     let mut url = string.from("/")
     string.push(mut url, name)
@@ -438,7 +438,7 @@ fn replaced_mid_send(
 /// 9112 §8 treats a body shorter than Content-Length as incomplete. A complete
 /// body must match the version named by the head.
 @test
-fn edit_during_send(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn edit_during_send(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "edit-during-send-")
     result.unwrap(std.file.write(d, "same.bin", b"x"))
     result.unwrap(std.file.write(d, "grow.bin", b"x"))
@@ -526,7 +526,7 @@ fn validated(
     coding: String,
     length: String,
     payload: Bytes,
-) -> bool waits {
+) -> bool {
     let r = exchange(n, c, address, method, target, fields)
     status(r) == status_is
         && field_is(r, "ETag", tag)
@@ -542,7 +542,7 @@ fn validated(
 /// fingerprinted alias is immutable, and HEAD reports the full length. The
 /// unaligned range exceeds both the request budget and the connection buffer.
 @test
-fn validators(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn validators(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let running = start(n, c, tasks, embedded_manifest(), 4096)
     let a = running.address
     let ok = validated(
@@ -638,7 +638,7 @@ fn patterned_body_is(r: Reply, first: u64, end: u64) -> bool {
 /// response and of an unaligned range is checked. Only the mount's URL subtree
 /// reaches directory-relative files.
 @test
-fn disk_budget_and_mount(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn disk_budget_and_mount(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "disk-budget-and-mount-")
     result.unwrap(std.file.write(d, "x", b"mounted"))
     result.unwrap(std.dir.create_dir(d, "other"))
@@ -690,7 +690,7 @@ fn shell_is(r: Reply, expected: Bytes) -> bool {
 }
 
 @test
-fn spa_fallback_and_status(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn spa_fallback_and_status(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "spa-fallback-and-status-")
     result.unwrap(std.file.write(d, "index.html", b"root"))
     result.unwrap(std.file.write(d, "200.html", b"hello"))
@@ -772,7 +772,7 @@ fn http_dir_asset_exact_path_index(
     n: Net,
     c: Clock,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> Result[(), ()] {
     let d = scratch(root, "http-dir-asset-exact-path-index-")
     result.unwrap(std.dir.create_dir(d, "a"))
     result.unwrap(std.dir.create_dir(d, "b"))

@@ -8,7 +8,7 @@ fn exchange_raw(
     method: Bytes,
     target: Bytes,
     fields: Bytes,
-) -> Reply waits {
+) -> Reply {
     let mut ask: Bytes = list.with_capacity(
         list.len(method) + list.len(target) + list.len(fields) + 64,
     )
@@ -76,12 +76,12 @@ fn contains_bytes(haystack: Bytes, needle: Bytes) -> bool noalloc {
     false
 }
 
-fn make_symlink(d: Dir, name: Bytes, target: Bytes) waits {
+fn make_symlink(d: Dir, name: Bytes, target: Bytes) {
     let comp = result.unwrap(std.dir.component(std.http.copy_bytes(name)))
     result.unwrap(std.dir.create_link(d, comp, target))
 }
 
-fn assert_symlink_refused(d: Dir, label: String) -> Result[(), ()] waits {
+fn assert_symlink_refused(d: Dir, label: String) -> Result[(), ()] {
     match assets.from_dir(d, list.new(), InPlace) {
         Error(AssetSymlink(_)) => Ok(()),
         Ok(_) => fail("from_dir accepted symlink tree: \(label)"),
@@ -181,7 +181,7 @@ fn bad_site_finder(path: Bytes) -> Option[assets.SiteAsset] {
 /// Links are refused at build and not followed when they replace an indexed file or a
 /// live site's files. Each mounted path reaches the file or shell its decoded names spell.
 @test
-fn conformance_path_mapping(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn conformance_path_mapping(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let (
         d,
         disk,

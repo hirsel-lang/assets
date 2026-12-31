@@ -16,7 +16,7 @@ fn ranges(data: Bytes, cfg: assets.fastcdc.Config, mode: String) -> List[assets.
     take chunks
 }
 
-pub fn main(argv: Args, clock: Clock, out: Stdout) -> Result[(), WriteError] waits {
+pub fn main(argv: Args, clock: Clock, out: Stdout) -> Result[(), WriteError] {
     let mode = option.unwrap(args.get(argv, 0))
     assert(mode == "batch" || mode == "stream")
     let rounds: u64 = result.unwrap(int.parse(option.unwrap(args.get(argv, 1))))

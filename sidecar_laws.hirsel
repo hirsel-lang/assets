@@ -9,7 +9,7 @@ fn hex_digest(data: Bytes) -> String {
 
 /// Writes the binding file for (coding, identity path) rows from the bytes on disk.
 /// Rows must already be in bytewise order.
-fn bind(d: Dir, rows: List[(String, String)]) waits {
+fn bind(d: Dir, rows: List[(String, String)]) {
     let mut text = string.from("hirsel-codings 1\n")
     for (coding, name) in rows {
         let mut identity: Bytes = list.new()
@@ -135,7 +135,7 @@ const APP_URL: String = "/app-415980ba.js"
 const IMMUTABLE: String = "public, max-age=31536000, immutable"
 
 /// The producer's tree for APP_TEXT: identity, both sidecars and the binding file.
-fn write_app(d: Dir) waits {
+fn write_app(d: Dir) {
     result.unwrap(std.file.write(d, "app.js", app_text()))
     result.unwrap(std.file.write(d, "app.js.gz", app_gzip()))
     result.unwrap(std.file.write(d, "app.js.br", app_brotli()))
@@ -166,7 +166,7 @@ type Case {
 /// strong If-Range, Content-Range and 416 over the encoded length, and Vary on every
 /// reply. The binding file and the sidecar names are never served.
 @test
-fn producer_sidecars_round_trip(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn producer_sidecars_round_trip(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "producer-sidecars-round-trip-")
     write_app(d)
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 4096)
@@ -329,7 +329,7 @@ fn producer_sidecars_round_trip(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Re
 /// The refusal a law expects.
 type Refusal = Stale(String) | Bad(u64)
 
-fn refused(d: Dir, expected: Refusal) -> bool waits {
+fn refused(d: Dir, expected: Refusal) -> bool {
     match assets.from_dir(d, list.new(), InPlace) {
         Error(StaleSidecar(path)) => match expected {
             Stale(want) => path == want,
@@ -365,7 +365,7 @@ fn codings_with(old: String, new: String) -> Bytes {
 /// identity and sidecar bytes on disk, every row whose sidecar is absent, and every
 /// non-canonical binding file, naming the sidecar or the 1-based line.
 @test
-fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
+fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] {
     let d = scratch(root, "sidecar-binding-refusals-")
     write_app(d)
     let br_row =
@@ -417,7 +417,7 @@ fn sidecar_binding_refusals(root: Dir) -> Result[(), ()] waits {
 /// bytes as identity only (406 when the client refuses identity) and retires the old
 /// fingerprint.
 @test
-fn sidecar_drift(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn sidecar_drift(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "sidecar-drift-")
     write_app(d)
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 4096)

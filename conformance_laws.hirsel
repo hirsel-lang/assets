@@ -15,7 +15,7 @@ fn conformance_ranges_and_if_range(
     n: Net,
     c: Clock,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> Result[(), ()] {
     let d = scratch(root, "conformance-ranges-and-if-range-")
     result.unwrap(std.file.write(d, "alpha.txt", b"0123456789"))
     result.unwrap(std.file.write(d, "empty.txt", b""))
@@ -200,7 +200,7 @@ fn conformance_conditional_etag_and_negotiation(
     n: Net,
     c: Clock,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> Result[(), ()] {
     // Embedded manifest with Identity, Gzip, and Brotli representations.
     let id_rep = assets.representation(Identity, b"hello", string.from(IDENTITY_TAG))
     let gz_rep = assets.representation(Gzip, gzip_hello(), string.from(GZIP_TAG))
@@ -351,7 +351,7 @@ fn conformance_path_traversal_canonicalization_and_symlinks(
     n: Net,
     c: Clock,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> Result[(), ()] {
     let d = scratch(root, "conformance-path-traversal-canonicalization-and-symlinks-")
     // Layout: secret file sits beside the public subdir; assets root is `public`.
     result.unwrap(std.file.write(d, "secret.txt", b"TOP-SECRET"))

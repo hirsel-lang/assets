@@ -193,7 +193,7 @@ fn embed_rejects_names_and_injection() {
     assert(embed.render_module(b) == source)
 }
 
-fn populate_inputs(d: Dir, reverse: bool) waits {
+fn populate_inputs(d: Dir, reverse: bool) {
     if reverse {
         result.unwrap(std.file.write(d, "ui.ttf", b"font"))
     }
@@ -205,7 +205,7 @@ fn populate_inputs(d: Dir, reverse: bool) waits {
 }
 
 @test
-fn embed_directory_and_write(root: Dir) waits {
+fn embed_directory_and_write(root: Dir) {
     let mut name = string.with_capacity(32 + host.TEMP_NAME_SPARE_BYTES)
     string.push(mut name, ".law-embed-")
     let d = result.unwrap(std.dir.create_temp(root, mut name))
@@ -268,7 +268,7 @@ fn embed_directory_and_write(root: Dir) waits {
 }
 
 @test
-fn embed_rejects_links(c: Clock, tasks: Tasks) waits {
+fn embed_rejects_links(c: Clock, tasks: Tasks) {
     let (
         d,
         disk,

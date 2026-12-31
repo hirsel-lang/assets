@@ -11,7 +11,7 @@ type SiteJob: send {
     site: assets.Site
 }
 
-fn serve_site_once(take job: SiteJob) waits {
+fn serve_site_once(take job: SiteJob) {
     let SiteJob(listener: take listener, clock: c, site: take site) = take job
     let mut incoming = take listener
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 20000)
@@ -62,7 +62,7 @@ fn site_exchange(
     site: assets.Site,
     method: String,
     target: String,
-) -> Reply waits {
+) -> Reply {
     let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let child = task.spawn(
         tasks,
@@ -84,7 +84,7 @@ fn site_headers(r: Reply, content_type: String, length: String) -> bool {
 }
 
 @test
-fn site_live_release_and_head(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn site_live_release_and_head(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "site-live-release-and-head-")
     result.unwrap(std.dir.create_dir(d, "web"))
     result.unwrap(std.file.write(d, "web/app.js", b"first build"))
@@ -139,7 +139,7 @@ fn site_live_release_and_head(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Resu
 }
 
 @test
-fn site_sdk_inventory(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn site_sdk_inventory(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "site-sdk-inventory-")
     result.unwrap(std.dir.create_dir(d, "sdk"))
     result.unwrap(std.dir.create_dir(d, "sdk/lib"))
@@ -213,7 +213,7 @@ fn site_http_reply(
     scratch: Region,
     mut out: std.http.Responder,
     state: Dir,
-) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     let site = assets.Site(dir: state, path: ".", find: site_file, sdk: true)
     Ok(Reply(assets.respond_site_request(req, site, None)?))
 }
@@ -226,7 +226,7 @@ type SiteHttpServer: send {
     stop: Receiver[u64],
 }
 
-fn serve_site_http(take job: SiteHttpServer) waits {
+fn serve_site_http(take job: SiteHttpServer) {
     let (errors, _) = provide.stderr(bytes 0, None)
     let SiteHttpServer(listener: take listener, c, tasks, dir, stop: take stop) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
@@ -253,7 +253,7 @@ fn serve_site_http(take job: SiteHttpServer) waits {
 }
 
 @test
-fn site_sdk_precompressed(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn site_sdk_precompressed(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "site-sdk-precompressed-")
     result.unwrap(std.dir.create_dir(d, "sdk"))
     result.unwrap(std.dir.create_dir(d, "sdk/client"))

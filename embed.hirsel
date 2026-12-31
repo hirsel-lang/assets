@@ -242,7 +242,7 @@ fn check_path(path: String) -> Result[(), BuildError] {
     Ok(())
 }
 
-fn read_file(d: Dir, path: String, max_bytes: u64) -> Result[Bytes, BuildError] waits {
+fn read_file(d: Dir, path: String, max_bytes: u64) -> Result[Bytes, BuildError] {
     check_path(path)?
     let stat = std.dir.stat(d, path) ?=> |e| Access(string.from(path), e)
     if let File = stat.kind {
@@ -260,7 +260,7 @@ pub fn add_file(
     path: String,
     compression: Compression,
     max_bytes: u64,
-) -> Result[(), BuildError] waits {
+) -> Result[(), BuildError] {
     available(b, name)?
     let data = read_file(d, path, max_bytes)?
     map.insert(mut b.items, string.from(name), Required(blob(data, compression)))
@@ -287,7 +287,7 @@ pub fn add_dir(
     d: Dir,
     compression: Compression,
     max_bytes: u64,
-) -> Result[(), BuildError] waits {
+) -> Result[(), BuildError] {
     if !identifier(prefix) {
         return Error(InvalidName(string.from(prefix)))
     }
@@ -570,7 +570,7 @@ pub fn render_module(b: Bundle) -> String {
 }
 
 /// Atomically replace one module below the supplied directory. The parent must exist.
-pub fn write_module(b: Bundle, d: Dir, path: String) -> Result[(), BuildError] waits {
+pub fn write_module(b: Bundle, d: Dir, path: String) -> Result[(), BuildError] {
     check_path(path)?
     let parent = match std.path.parent(path) {
         None => d,

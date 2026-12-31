@@ -208,7 +208,7 @@ fn parse_codings(take raw: Bytes) -> Result[Bindings, BuildError] {
     Ok(Bindings(text: take text, rows: take rows, index: take index))
 }
 
-fn read_codings(root: Dir) -> Result[Bindings, BuildError] waits {
+fn read_codings(root: Dir) -> Result[Bindings, BuildError] {
     let empty = Bindings(text: string.new(), rows: list.new(), index: map.new())
     match std.dir.stat(root, CODINGS_FILE) {
         Ok(Stat(kind: File, ..)) => {},
@@ -286,7 +286,7 @@ fn disk_representation(
     coding: Coding,
     block_bytes: u64,
     edits: std.http_writer.FileEdits,
-) -> Result[Representation, IoError] waits {
+) -> Result[Representation, IoError] {
     loop {
         let mut source = std.file.open(root, name, Read)?
         let before = std.file.stat(mut source)?
@@ -319,7 +319,7 @@ fn disk_representation(
 /// The representation of a file as it is now: None if the file still has the
 /// version that was hashed, otherwise the representation of its new version.
 /// A name that no longer holds a regular file is NotFound.
-fn version_now(indexed: Representation) -> Result[Option[Representation], IoError] waits {
+fn version_now(indexed: Representation) -> Result[Option[Representation], IoError] {
     match indexed.source {
         Embedded(_) => Ok(None),
         Disk(root, name, modified_ns, inode, edits) => {
@@ -339,7 +339,7 @@ fn version_now(indexed: Representation) -> Result[Option[Representation], IoErro
     }
 }
 
-fn is_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
+fn is_sidecar(root: Dir, name: String) -> Result[bool, IoError] {
     if !string.ends_with(name, ".gz") && !string.ends_with(name, ".br") {
         return Ok(false)
     }
@@ -372,7 +372,7 @@ fn add_sidecar(
     edits: std.http_writer.FileEdits,
     mut bindings: Bindings,
     mut formats: List[Representation],
-) -> Result[(), BuildError] waits {
+) -> Result[(), BuildError] {
     let mut sidecar = string.from(name)
     string.push(mut sidecar, suffix)
     match std.dir.stat(root, sidecar) {
@@ -448,7 +448,7 @@ pub fn from_dir(
     directory: Dir,
     take mount: List[String],
     edits: std.http_writer.FileEdits,
-) -> Result[Manifest, BuildError] waits {
+) -> Result[Manifest, BuildError] {
     let root = host.read_only(directory)
     let mut bindings = read_codings(root)?
     let mut walk = std.dir.walk(root, None)
@@ -816,7 +816,7 @@ fn file_reply(
     req: std.http.Request,
     item: Entry,
     immutable: bool,
-) -> Result[std.http.Response, std.http.HandlerError] waits {
+) -> Result[std.http.Response, std.http.HandlerError] {
     let q = qualities(req)
     if let Some(indexed) = format_of(item, std.http1.Identity) {
         match version_now(indexed) {
@@ -978,7 +978,7 @@ fn spa_fallback(files: Manifest, relative: List[String]) -> Option[View[Entry]] 
 pub fn respond(
     req: std.http.Request,
     files: Manifest,
-) -> Result[std.http.Response, std.http.HandlerError] waits {
+) -> Result[std.http.Response, std.http.HandlerError] {
     let path = std.http.segments(req)
     let prefix_len = list.len(files.mount)
     let end = list.len(path)

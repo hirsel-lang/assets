@@ -8,7 +8,7 @@ no ambient authority.
 
 ```hirsel
 fn asset(req: std.http.Request, scratch: Region, mut out: std.http.Responder,
-    files: assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    files: assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] {
     Ok(Reply(assets.respond(req, files)?))
 }
 
@@ -31,7 +31,7 @@ With `cull.spv` and a 1024 × 256 R8 `atlas.r8` in the working directory,
 run this entry point with `hirsel run build` before compiling the client.
 
 ```hirsel
-pub fn main(d: Dir) -> Result[(), Exit] waits {
+pub fn main(d: Dir) -> Result[(), Exit] {
     let mut shader: Bytes = list.new()
     let mut atlas: Bytes = list.new()
     result.unwrap(std.file.read_bounded(d, mut shader, "cull.spv", 1048576))

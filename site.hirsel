@@ -9,7 +9,7 @@ pub type SiteAsset {
 pub type Site: send {
     dir: Dir,
     path: String,
-    find: fn(Bytes) -> Option[SiteAsset],
+    find: fn(Bytes) -> Option[SiteAsset] nowait,
     sdk: bool
 }
 
@@ -70,7 +70,7 @@ fn lists_module(text: String, module: String) -> Result[bool, std.json.Error] {
     )
 }
 
-fn sdk_asset(root: Dir, base: String, path: Bytes) -> Result[Option[SiteAsset], ()] waits {
+fn sdk_asset(root: Dir, base: String, path: Bytes) -> Result[Option[SiteAsset], ()] {
     if list.len(path) <= 5 || list.slice(path, 0, 5) != b"/sdk/" {
         return Ok(None)
     }
@@ -145,7 +145,7 @@ pub fn static_response(
 fn site_failed(
     report: Option[Stderr],
     line: String,
-) -> Result[std.http.Response, std.http.HandlerError] waits {
+) -> Result[std.http.Response, std.http.HandlerError] {
     if let Some(errors) = report {
         let _ = stderr.write(errors, line)
     }
@@ -167,7 +167,7 @@ fn site_not_acceptable() -> Result[std.http.Response, std.http.HandlerError] {
     Ok(take reply)
 }
 
-fn stat_regular_sibling(root: Dir, name: String) -> Result[Option[(u64, i64, u64)], ()] waits {
+fn stat_regular_sibling(root: Dir, name: String) -> Result[Option[(u64, i64, u64)], ()] {
     match std.dir.stat(root, name) {
         Ok(Stat(kind: File, size, modified_ns, inode)) => Ok(Some((size, modified_ns, inode))),
         Error(NotFound) => Ok(None),
@@ -205,7 +205,7 @@ fn respond_site_with(
     negotiate: bool,
     site: Site,
     report: Option[Stderr],
-) -> Result[std.http.Response, std.http.HandlerError] waits {
+) -> Result[std.http.Response, std.http.HandlerError] {
     let path = target_path(target)
     if method != b"GET" && method != b"HEAD" || list.len(path) == 0 || path[0] != b'/' {
         return std.http.response(404, b"", true)
@@ -326,7 +326,7 @@ pub fn respond_site(
     target: Bytes,
     site: Site,
     report: Option[Stderr],
-) -> Result[std.http.Response, std.http.HandlerError] waits {
+) -> Result[std.http.Response, std.http.HandlerError] {
     respond_site_with(method, target, std.http1.encoding_weights(), false, site, report)
 }
 
@@ -338,7 +338,7 @@ pub fn respond_site_encoded(
     accept_encoding: std.http1.EncodingWeights,
     site: Site,
     report: Option[Stderr],
-) -> Result[std.http.Response, std.http.HandlerError] waits {
+) -> Result[std.http.Response, std.http.HandlerError] {
     respond_site_with(method, target, accept_encoding, true, site, report)
 }
 
@@ -349,7 +349,7 @@ pub fn respond_site_request(
     req: std.http.Request,
     site: Site,
     report: Option[Stderr],
-) -> Result[std.http.Response, std.http.HandlerError] waits {
+) -> Result[std.http.Response, std.http.HandlerError] {
     respond_site_with(
         std.http.method(req),
         std.http.target(req),

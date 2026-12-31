@@ -59,7 +59,7 @@ fn conformance_request_combinations(
     n: Net,
     c: Clock,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> Result[(), ()] {
     let d = scratch(root, "request-combinations-")
     write_app(d)
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 65536)
