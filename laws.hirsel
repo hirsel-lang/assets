@@ -80,6 +80,28 @@ type Running {
     stop: Sender[u64],
 }
 
+fn drive_sim(take input: std.sim.world.World) {
+    let mut world = take input
+    std.sim.world.run(mut world)
+}
+
+fn wire_sim(take port: Served[NetOp], c: Clock, tasks: Tasks, n: Net) {
+    let cfg = std.sim.net.Config(queue_bytes: 65536, fragment_bytes: 4096, latency_ns: 0)
+    let mut plan = std.sim.world.plan(1)
+    let _ = std.sim.net.serve(tasks, n, std.sim.net.new(cfg), mut plan, c, take port)
+}
+
+fn simulated(tasks: Tasks, law: scoped fn(Net, Clock, Tasks) -> Result[(), ()]) -> Result[(), ()] {
+    let (take world, c) = std.sim.world.new(1, 0, 0)
+    let (n, take port) = provide.net(bytes 65536)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive_sim)
+    let network = task.spawn(tasks, bytes 4194304, take port, c, tasks, n, wire_sim)
+    let outcome = law(n, c, tasks)
+    result.unwrap(task.join(take network))
+    result.unwrap(task.join(take driver))
+    outcome
+}
+
 fn start(
     n: Net,
     c: Clock,
@@ -541,8 +563,7 @@ fn validated(
 /// validates only gzip, a weak If-None-Match compares weakly (§13.1.2), the
 /// fingerprinted alias is immutable, and HEAD reports the full length. The
 /// unaligned range exceeds both the request budget and the connection buffer.
-@test
-fn validators(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
+fn validators_body(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let running = start(n, c, tasks, embedded_manifest(), 4096)
     let a = running.address
     let ok = validated(
@@ -612,6 +633,15 @@ fn validators(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
         fail("a validator, coding or cache directive disagreed with RFC 9110")
     }
     holds(range_ok, "the embedded range did not fit the handler budget or carried the wrong bytes")
+}
+
+/// RFC 9110 §14 counts both endpoints: bytes 0-1 of hello are he. The gzip tag
+/// validates only gzip, a weak If-None-Match compares weakly (§13.1.2), the
+/// fingerprinted alias is immutable, and HEAD reports the full length. The
+/// unaligned range exceeds both the request budget and the connection buffer.
+@test
+fn validators(tasks: Tasks) -> Result[(), ()] {
+    simulated(tasks, validators_body)
 }
 
 const FILM_BYTES: u64 = 2056192
@@ -767,12 +797,7 @@ fn spa_fallback_and_status(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[
 }
 
 @test
-fn http_dir_asset_exact_path_index(
-    root: Dir,
-    n: Net,
-    c: Clock,
-    tasks: Tasks,
-) -> Result[(), ()] {
+fn http_dir_asset_exact_path_index(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "http-dir-asset-exact-path-index-")
     result.unwrap(std.dir.create_dir(d, "a"))
     result.unwrap(std.dir.create_dir(d, "b"))

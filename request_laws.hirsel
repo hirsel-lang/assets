@@ -54,12 +54,7 @@ fn add_field(mut fields: String, name: String, value: String) {
 /// order: If-Match, If-None-Match, and Range with If-Range for GET alone. Tags and
 /// lengths belong to the selected representation, never to a sibling.
 @test
-fn conformance_request_combinations(
-    root: Dir,
-    n: Net,
-    c: Clock,
-    tasks: Tasks,
-) -> Result[(), ()] {
+fn conformance_request_combinations(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "request-combinations-")
     write_app(d)
     let running = start(n, c, tasks, result.unwrap(assets.from_dir(d, list.new(), InPlace)), 65536)

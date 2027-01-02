@@ -180,8 +180,7 @@ fn bad_site_finder(path: Bytes) -> Option[assets.SiteAsset] {
 
 /// Links are refused at build and not followed when they replace an indexed file or a
 /// live site's files. Each mounted path reaches the file or shell its decoded names spell.
-@test
-fn conformance_path_mapping(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
+fn conformance_path_mapping_body(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let (
         d,
         disk,
@@ -523,4 +522,11 @@ fn conformance_path_mapping(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     holds(std.http.response_status(sym_release) == 500, "symlinked release dir was not refused")?
     let _ = result.unwrap(task.join(take disk))
     Ok(())
+}
+
+/// Links are refused at build and not followed when they replace an indexed file or a
+/// live site's files. Each mounted path reaches the file or shell its decoded names spell.
+@test
+fn conformance_path_mapping(tasks: Tasks) -> Result[(), ()] {
+    simulated(tasks, conformance_path_mapping_body)
 }

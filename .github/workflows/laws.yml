@@ -23,7 +23,7 @@ jobs:
       seed: bootstrap-de549aea
       seed-sha256: f5fd260944fcc4983cb5f7dc2e37b1dd50940adbcf2d210cf785aa9cec512a1c
       tests: |
-        . --grant Clock --grant Tasks --grant Fs --grant Net
+        .
       required: |
         hirsel.ai/assets@1/laws/conformance_conditional_etag_and_negotiation
         hirsel.ai/assets@1/laws/conformance_path_mapping
@@ -61,4 +61,4 @@ jobs:
         hirsel.ai/assets@1/laws/fastcdc_pack_deduplication
         hirsel.ai/assets@1/laws/embed_rejects_links
         hirsel.ai/assets@1/laws/embed_rejects_names_and_injection
-      floors: '{". --grant Clock --grant Tasks --grant Fs --grant Net": 36}'
+      floors: '{".": 36}'

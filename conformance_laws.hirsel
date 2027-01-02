@@ -10,12 +10,7 @@
 // (only gzip and br from the binding file), method refusal and fallback services (the
 // router's), and Go's sendfile tests (std.http_writer sends the file).
 @test
-fn conformance_ranges_and_if_range(
-    root: Dir,
-    n: Net,
-    c: Clock,
-    tasks: Tasks,
-) -> Result[(), ()] {
+fn conformance_ranges_and_if_range(root: Dir, n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] {
     let d = scratch(root, "conformance-ranges-and-if-range-")
     result.unwrap(std.file.write(d, "alpha.txt", b"0123456789"))
     result.unwrap(std.file.write(d, "empty.txt", b""))
@@ -195,8 +190,7 @@ fn tagged(shape: String) -> String {
     result.unwrap(string.from_utf8(take out))
 }
 
-@test
-fn conformance_conditional_etag_and_negotiation(
+fn conformance_conditional_etag_and_negotiation_body(
     n: Net,
     c: Clock,
     tasks: Tasks,
@@ -343,6 +337,11 @@ fn conformance_conditional_etag_and_negotiation(
     }
     finish(take running)
     Ok(())
+}
+
+@test
+fn conformance_conditional_etag_and_negotiation(tasks: Tasks) -> Result[(), ()] {
+    simulated(tasks, conformance_conditional_etag_and_negotiation_body)
 }
 
 @test
